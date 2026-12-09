@@ -4,6 +4,7 @@ import math
 import uuid
 import threading
 import datetime
+import urllib.parse
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import requests
@@ -953,8 +954,10 @@ class DBAdapter:
         return students
 
     def add_student(self, name: str, email: str, course_id: str) -> Dict[str, Any]:
-        """Enrolls a new student into a course in Supabase and local cache."""
+        """Enrolls a student into a course in Supabase and local cache (idempotent per course)."""
         import time
+        clean_email = email.strip().lower()
+        clean_name = name.strip()
         new_id = str(uuid.uuid4())
         user_id = str(uuid.uuid4())
 
@@ -969,37 +972,54 @@ class DBAdapter:
             try:
                 headers = self._get_headers()
                 # Check if profile exists for this email
-                prof_check = self.session.get(f"{self.supabase_url}/rest/v1/profiles?email=eq.{email}&select=id", headers=headers, timeout=5)
+                prof_check = self.session.get(
+                    f"{self.supabase_url}/rest/v1/profiles?email=eq.{urllib.parse.quote(clean_email)}&select=id,full_name",
+                    headers=headers,
+                    timeout=5
+                )
                 if prof_check.ok and len(prof_check.json()) > 0:
                     user_id = prof_check.json()[0]["id"]
                 else:
-                    # Create user via Supabase auth admin or profile
                     prof_payload = {
                         "id": user_id,
-                        "email": email,
-                        "full_name": name,
+                        "email": clean_email,
+                        "full_name": clean_name,
                         "role": "student"
                     }
-                    self.session.post(f"{self.supabase_url}/rest/v1/profiles", headers={**headers, "Prefer": "resolution=ignore-duplicates"}, json=prof_payload, timeout=5)
+                    self.session.post(
+                        f"{self.supabase_url}/rest/v1/profiles",
+                        headers={**headers, "Prefer": "resolution=ignore-duplicates"},
+                        json=prof_payload,
+                        timeout=5
+                    )
 
-                enr_payload = {
-                    "id": new_id,
-                    "user_id": user_id,
-                    "course_id": course_id,
-                    "progress_percentage": 0,
-                    "is_completed": False
-                }
-                res = self.session.post(f"{self.supabase_url}/rest/v1/course_enrollments", headers=headers, json=enr_payload, timeout=8)
-                if not res.ok:
-                    print(f"[Supabase] course_enrollments insert notice: {res.text}")
+                # Prevent duplicate enrollment in same course
+                existing_enr = self.session.get(
+                    f"{self.supabase_url}/rest/v1/course_enrollments?user_id=eq.{user_id}&course_id=eq.{course_id}&select=id",
+                    headers=headers,
+                    timeout=5
+                )
+                if existing_enr.ok and len(existing_enr.json()) > 0:
+                    new_id = str(existing_enr.json()[0]["id"])
+                else:
+                    enr_payload = {
+                        "id": new_id,
+                        "user_id": user_id,
+                        "course_id": course_id,
+                        "progress_percentage": 0,
+                        "is_completed": False
+                    }
+                    res = self.session.post(f"{self.supabase_url}/rest/v1/course_enrollments", headers=headers, json=enr_payload, timeout=8)
+                    if not res.ok:
+                        print(f"[Supabase] course_enrollments insert notice: {res.text}")
             except Exception as e:
                 print(f"[Supabase] add_student warning: {e}")
 
         new_std = {
             "id": new_id,
             "user_id": user_id,
-            "name": name,
-            "email": email,
+            "name": clean_name,
+            "email": clean_email,
             "course_id": course_id,
             "course_title": course_name,
             "enrolled_date": time.strftime("%Y-%m-%d"),
@@ -1009,11 +1029,726 @@ class DBAdapter:
         }
 
         store = self._read_local_store()
-        if "students" not in store:
+        if not isinstance(store.get("students"), list):
             store["students"] = []
-        store["students"].append(new_std)
-        self._write_local_store(store)
+        if not any(s.get("user_id") == user_id and s.get("course_id") == course_id for s in store["students"]):
+            store["students"].append(new_std)
+            self._write_local_store(store)
         return new_std
+
+    def list_all_users(self) -> List[Dict[str, Any]]:
+        """
+        Returns a unified directory of all registered users (Supabase Auth + profiles)
+        combined with their course enrollments, progress, verification, role, and ban status.
+        """
+        users_map: Dict[str, Dict[str, Any]] = {}
+        courses_map: Dict[str, str] = {}
+
+        if self.supabase_url and self.supabase_key:
+            try:
+                headers = self._get_headers()
+
+                # 1. Courses lookup
+                res_courses = self.session.get(f"{self.supabase_url}/rest/v1/courses?select=id,title", headers=headers, timeout=8)
+                if res_courses.ok:
+                    for c in res_courses.json():
+                        courses_map[c["id"]] = c.get("title", "Course")
+
+                # 2. Fetch Auth users (paginated)
+                page = 1
+                while page <= 20:
+                    r_auth = self.session.get(
+                        f"{self.supabase_url}/auth/v1/admin/users?page={page}&per_page=100",
+                        headers=headers,
+                        timeout=10
+                    )
+                    if not r_auth.ok:
+                        break
+                    auth_users = r_auth.json().get("users", [])
+                    if not auth_users:
+                        break
+                    for u in auth_users:
+                        uid = str(u.get("id"))
+                        meta = u.get("user_metadata") or {}
+                        app_meta = u.get("app_metadata") or {}
+                        banned_until = u.get("banned_until")
+                        is_banned = False
+                        if banned_until:
+                            try:
+                                dt_ban = datetime.datetime.fromisoformat(str(banned_until).replace("Z", "+00:00"))
+                                is_banned = dt_ban > datetime.datetime.now(datetime.timezone.utc)
+                            except Exception:
+                                is_banned = True
+                        email = (u.get("email") or "").strip().lower()
+                        full_name = meta.get("full_name") or meta.get("name") or (email.split("@")[0].title() if email else "User")
+                        users_map[uid] = {
+                            "id": uid,
+                            "user_id": uid,
+                            "name": full_name,
+                            "email": email,
+                            "avatar_url": meta.get("avatar_url") or meta.get("picture"),
+                            "role": (meta.get("role") or "student").lower(),
+                            "provider": app_meta.get("provider") or "email",
+                            "email_verified": bool(u.get("email_confirmed_at")),
+                            "is_auth_user": True,
+                            "is_banned": is_banned,
+                            "status": "Suspended" if is_banned else "Active",
+                            "created_at": u.get("created_at") or "",
+                            "last_sign_in_at": u.get("last_sign_in_at") or "",
+                            "courses": [],
+                            "enrollment_ids": [],
+                            "courses_count": 0,
+                            "avg_progress": 0,
+                        }
+                    if len(auth_users) < 100:
+                        break
+                    page += 1
+
+                # 3. Merge profiles table
+                res_prof = self.session.get(f"{self.supabase_url}/rest/v1/profiles?select=*", headers=headers, timeout=8)
+                if res_prof.ok:
+                    for p in res_prof.json():
+                        uid = str(p.get("id"))
+                        email = (p.get("email") or "").strip().lower()
+                        if uid in users_map:
+                            if p.get("full_name"):
+                                users_map[uid]["name"] = p["full_name"]
+                            if p.get("avatar_url") and not users_map[uid].get("avatar_url"):
+                                users_map[uid]["avatar_url"] = p["avatar_url"]
+                            if p.get("role"):
+                                users_map[uid]["role"] = str(p["role"]).lower()
+                        else:
+                            users_map[uid] = {
+                                "id": uid,
+                                "user_id": uid,
+                                "name": p.get("full_name") or (email.split("@")[0].title() if email else "Student"),
+                                "email": email,
+                                "avatar_url": p.get("avatar_url"),
+                                "role": (p.get("role") or "student").lower(),
+                                "provider": "manual",
+                                "email_verified": False,
+                                "is_auth_user": False,
+                                "is_banned": False,
+                                "status": "Active",
+                                "created_at": p.get("created_at") or "",
+                                "last_sign_in_at": "",
+                                "courses": [],
+                                "enrollment_ids": [],
+                                "courses_count": 0,
+                                "avg_progress": 0,
+                            }
+
+                # 4. Merge course enrollments
+                res_enr = self.session.get(
+                    f"{self.supabase_url}/rest/v1/course_enrollments?select=*&order=enrolled_at.desc",
+                    headers=headers,
+                    timeout=8
+                )
+                if res_enr.ok:
+                    for enr in res_enr.json():
+                        uid = str(enr.get("user_id") or "")
+                        cid = enr.get("course_id")
+                        enr_id = str(enr.get("id"))
+                        prog_val = int(enr.get("progress_percentage") or 0)
+                        c_title = courses_map.get(cid) or "Course"
+                        if uid not in users_map:
+                            users_map[uid] = {
+                                "id": uid,
+                                "user_id": uid,
+                                "name": "Enrolled Student",
+                                "email": "",
+                                "avatar_url": None,
+                                "role": "student",
+                                "provider": "manual",
+                                "email_verified": False,
+                                "is_auth_user": False,
+                                "is_banned": False,
+                                "status": "Active",
+                                "created_at": str(enr.get("enrolled_at") or ""),
+                                "last_sign_in_at": "",
+                                "courses": [],
+                                "enrollment_ids": [],
+                                "courses_count": 0,
+                                "avg_progress": 0,
+                            }
+                        u_obj = users_map[uid]
+                        if not any(c.get("id") == cid for c in u_obj["courses"]):
+                            u_obj["courses"].append({
+                                "id": cid,
+                                "title": c_title,
+                                "enrollment_id": enr_id,
+                                "enrolled_date": str(enr.get("enrolled_at") or "")[:10],
+                                "progress": prog_val,
+                                "is_completed": bool(enr.get("is_completed")),
+                            })
+                            u_obj["enrollment_ids"].append(enr_id)
+
+                result = []
+                for u_obj in users_map.values():
+                    cnt = len(u_obj["courses"])
+                    u_obj["courses_count"] = cnt
+                    if cnt > 0:
+                        u_obj["avg_progress"] = round(sum(c["progress"] for c in u_obj["courses"]) / cnt)
+                    result.append(u_obj)
+
+                result.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+                return result
+            except Exception as e:
+                print(f"[Supabase] list_all_users warning: {e}")
+
+        # Local fallback
+        fallback_students = self.get_students()
+        local_map: Dict[str, Dict[str, Any]] = {}
+        for s in fallback_students:
+            uid = str(s.get("user_id") or s.get("id"))
+            if uid not in local_map:
+                local_map[uid] = {
+                    "id": uid,
+                    "user_id": uid,
+                    "name": s.get("name", "Student"),
+                    "email": s.get("email", ""),
+                    "avatar_url": s.get("avatar_url"),
+                    "role": "student",
+                    "provider": "local",
+                    "email_verified": False,
+                    "is_auth_user": False,
+                    "is_banned": False,
+                    "status": s.get("status", "Active"),
+                    "created_at": s.get("enrolled_date", ""),
+                    "last_sign_in_at": "",
+                    "courses": s.get("courses") or [{"id": s.get("course_id"), "title": s.get("course_title", "Course"), "enrollment_id": s.get("id"), "progress": 0}],
+                    "enrollment_ids": s.get("enrollment_ids") or [s.get("id")],
+                    "courses_count": s.get("courses_count", 1),
+                    "avg_progress": int(str(s.get("progress", "0")).replace("%", "") or 0),
+                }
+        return list(local_map.values())
+
+    def create_or_enroll_user(self, name: str, email: str, course_id: Optional[str] = None, role: str = "student") -> Dict[str, Any]:
+        """Creates a verified Supabase user + profile (if absent) and optionally enrolls them in a course."""
+        clean_email = email.strip().lower()
+        clean_name = name.strip()
+        raw_role = (role or "student").lower().strip()
+        if raw_role == "instructor":
+            raw_role = "teacher"
+        clean_role = raw_role if raw_role in {"student", "teacher", "admin"} else "student"
+        user_id = None
+
+        if self.supabase_url and self.supabase_key:
+            headers = self._get_headers()
+            # 1. Check existing profile first
+            prof_res = self.session.get(
+                f"{self.supabase_url}/rest/v1/profiles?email=eq.{urllib.parse.quote(clean_email)}&select=id",
+                headers=headers,
+                timeout=6
+            )
+            if prof_res.ok and prof_res.json():
+                user_id = str(prof_res.json()[0]["id"])
+            else:
+                # Try creating confirmed Supabase Auth user first
+                r_create = self.session.post(
+                    f"{self.supabase_url}/auth/v1/admin/users",
+                    headers=headers,
+                    json={
+                        "email": clean_email,
+                        "email_confirm": True,
+                        "user_metadata": {"full_name": clean_name, "role": clean_role}
+                    },
+                    timeout=8
+                )
+                if r_create.ok:
+                    user_id = str(r_create.json().get("id"))
+                else:
+                    # User might exist in Auth without profile row; search Auth users
+                    page = 1
+                    while page <= 10 and not user_id:
+                        r_list = self.session.get(
+                            f"{self.supabase_url}/auth/v1/admin/users?page={page}&per_page=100",
+                            headers=headers,
+                            timeout=8
+                        )
+                        if not r_list.ok:
+                            break
+                        au_list = r_list.json().get("users", [])
+                        for au in au_list:
+                            if (au.get("email") or "").strip().lower() == clean_email:
+                                user_id = str(au["id"])
+                                break
+                        if len(au_list) < 100:
+                            break
+                        page += 1
+
+                if not user_id:
+                    user_id = str(uuid.uuid4())
+
+                self.session.post(
+                    f"{self.supabase_url}/rest/v1/profiles",
+                    headers={**headers, "Prefer": "resolution=merge-duplicates"},
+                    json={"id": user_id, "email": clean_email, "full_name": clean_name, "role": clean_role},
+                    timeout=6
+                )
+
+            if course_id:
+                existing_enr = self.session.get(
+                    f"{self.supabase_url}/rest/v1/course_enrollments?user_id=eq.{user_id}&course_id=eq.{course_id}&select=id",
+                    headers=headers,
+                    timeout=5
+                )
+                if not (existing_enr.ok and existing_enr.json()):
+                    self.session.post(
+                        f"{self.supabase_url}/rest/v1/course_enrollments",
+                        headers=headers,
+                        json={
+                            "id": str(uuid.uuid4()),
+                            "user_id": user_id,
+                            "course_id": course_id,
+                            "progress_percentage": 0,
+                            "is_completed": False
+                        },
+                        timeout=8
+                    )
+        else:
+            if course_id:
+                return self.add_student(clean_name, clean_email, course_id)
+            user_id = str(uuid.uuid4())
+
+        users = self.list_all_users()
+        for u in users:
+            if u.get("user_id") == user_id or (u.get("email") or "").lower() == clean_email:
+                return u
+        return {"user_id": user_id, "name": clean_name, "email": clean_email, "role": clean_role, "status": "Active"}
+
+    def update_user_account(self, user_id: str, full_name: Optional[str] = None, role: Optional[str] = None, banned: Optional[bool] = None) -> Dict[str, Any]:
+        """Updates a user's name, role, or suspension (ban) state across Supabase Auth & profiles."""
+        clean_role = None
+        if role is not None:
+            r_norm = role.strip().lower()
+            if r_norm == "instructor":
+                r_norm = "teacher"
+            if r_norm not in {"student", "teacher", "admin"}:
+                raise ValueError("Role must be student, teacher, or admin.")
+            clean_role = r_norm
+
+        if self.supabase_url and self.supabase_key:
+            headers = self._get_headers()
+            prof_patch: Dict[str, Any] = {}
+            auth_patch: Dict[str, Any] = {}
+            user_meta_patch: Dict[str, Any] = {}
+
+            if full_name is not None and full_name.strip():
+                prof_patch["full_name"] = full_name.strip()
+                user_meta_patch["full_name"] = full_name.strip()
+            if clean_role is not None:
+                prof_patch["role"] = clean_role
+                user_meta_patch["role"] = clean_role
+            if user_meta_patch:
+                auth_patch["user_metadata"] = user_meta_patch
+            if banned is not None:
+                auth_patch["ban_duration"] = "876000h" if banned else "none"
+
+            if prof_patch:
+                rp = self.session.patch(
+                    f"{self.supabase_url}/rest/v1/profiles?id=eq.{user_id}",
+                    headers=headers,
+                    json=prof_patch,
+                    timeout=8
+                )
+                if not rp.ok:
+                    raise ValueError(f"Profile update failed: {rp.text}")
+            if auth_patch:
+                ra = self.session.put(
+                    f"{self.supabase_url}/auth/v1/admin/users/{user_id}",
+                    headers=headers,
+                    json=auth_patch,
+                    timeout=8
+                )
+                if not ra.ok:
+                    raise ValueError(f"Auth user update failed: {ra.text}")
+
+        return {"user_id": user_id, "full_name": full_name, "role": clean_role, "banned": banned}
+
+    def delete_user_account(self, user_id: str) -> bool:
+        """Permanently deletes a user account and all associated enrollments, progress, and Auth record."""
+        if self.supabase_url and self.supabase_key:
+            headers = self._get_headers()
+            for tbl, col in [
+                ("quiz_attempts", "user_id"),
+                ("assignment_submissions", "user_id"),
+                ("lesson_completions", "user_id"),
+                ("course_enrollments", "user_id"),
+                ("course_discussions", "user_id"),
+                ("profiles", "id"),
+            ]:
+                try:
+                    self.session.delete(f"{self.supabase_url}/rest/v1/{tbl}?{col}=eq.{user_id}", headers=headers, timeout=8)
+                except Exception as e:
+                    print(f"[Supabase] delete_user_account {tbl} notice: {e}")
+            try:
+                self.session.delete(f"{self.supabase_url}/auth/v1/admin/users/{user_id}", headers=headers, timeout=8)
+            except Exception as e:
+                print(f"[Supabase] delete Auth user notice: {e}")
+
+        store = self._read_local_store()
+        if isinstance(store.get("students"), list):
+            store["students"] = [s for s in store["students"] if str(s.get("user_id")) != user_id and str(s.get("id")) != user_id]
+            self._write_local_store(store)
+        return True
+
+    def list_all_users(self) -> List[Dict[str, Any]]:
+        """
+        Returns a unified directory of all registered users (Supabase Auth + profiles)
+        combined with their course enrollments, progress, verification, role, and ban status.
+        """
+        users_map: Dict[str, Dict[str, Any]] = {}
+        courses_map: Dict[str, str] = {}
+
+        if self.supabase_url and self.supabase_key:
+            try:
+                headers = self._get_headers()
+
+                # 1. Courses lookup
+                res_courses = self.session.get(f"{self.supabase_url}/rest/v1/courses?select=id,title", headers=headers, timeout=8)
+                if res_courses.ok:
+                    for c in res_courses.json():
+                        courses_map[c["id"]] = c.get("title", "Course")
+
+                # 2. Fetch Auth users (paginated)
+                page = 1
+                while page <= 20:
+                    r_auth = self.session.get(
+                        f"{self.supabase_url}/auth/v1/admin/users?page={page}&per_page=100",
+                        headers=headers,
+                        timeout=10
+                    )
+                    if not r_auth.ok:
+                        break
+                    auth_users = r_auth.json().get("users", [])
+                    if not auth_users:
+                        break
+                    for u in auth_users:
+                        uid = str(u.get("id"))
+                        meta = u.get("user_metadata") or {}
+                        app_meta = u.get("app_metadata") or {}
+                        banned_until = u.get("banned_until")
+                        is_banned = False
+                        if banned_until:
+                            try:
+                                dt_ban = datetime.datetime.fromisoformat(str(banned_until).replace("Z", "+00:00"))
+                                is_banned = dt_ban > datetime.datetime.now(datetime.timezone.utc)
+                            except Exception:
+                                is_banned = True
+                        email = (u.get("email") or "").strip().lower()
+                        full_name = meta.get("full_name") or meta.get("name") or (email.split("@")[0].title() if email else "User")
+                        users_map[uid] = {
+                            "id": uid,
+                            "user_id": uid,
+                            "name": full_name,
+                            "email": email,
+                            "avatar_url": meta.get("avatar_url") or meta.get("picture"),
+                            "role": (meta.get("role") or "student").lower(),
+                            "provider": app_meta.get("provider") or "email",
+                            "email_verified": bool(u.get("email_confirmed_at")),
+                            "is_auth_user": True,
+                            "is_banned": is_banned,
+                            "status": "Suspended" if is_banned else "Active",
+                            "created_at": u.get("created_at") or "",
+                            "last_sign_in_at": u.get("last_sign_in_at") or "",
+                            "courses": [],
+                            "enrollment_ids": [],
+                            "courses_count": 0,
+                            "avg_progress": 0,
+                        }
+                    if len(auth_users) < 100:
+                        break
+                    page += 1
+
+                # 3. Merge profiles table
+                res_prof = self.session.get(f"{self.supabase_url}/rest/v1/profiles?select=*", headers=headers, timeout=8)
+                if res_prof.ok:
+                    for p in res_prof.json():
+                        uid = str(p.get("id"))
+                        email = (p.get("email") or "").strip().lower()
+                        if uid in users_map:
+                            if p.get("full_name"):
+                                users_map[uid]["name"] = p["full_name"]
+                            if p.get("avatar_url") and not users_map[uid].get("avatar_url"):
+                                users_map[uid]["avatar_url"] = p["avatar_url"]
+                            if p.get("role"):
+                                users_map[uid]["role"] = str(p["role"]).lower()
+                        else:
+                            users_map[uid] = {
+                                "id": uid,
+                                "user_id": uid,
+                                "name": p.get("full_name") or (email.split("@")[0].title() if email else "Student"),
+                                "email": email,
+                                "avatar_url": p.get("avatar_url"),
+                                "role": (p.get("role") or "student").lower(),
+                                "provider": "manual",
+                                "email_verified": False,
+                                "is_auth_user": False,
+                                "is_banned": False,
+                                "status": "Active",
+                                "created_at": p.get("created_at") or "",
+                                "last_sign_in_at": "",
+                                "courses": [],
+                                "enrollment_ids": [],
+                                "courses_count": 0,
+                                "avg_progress": 0,
+                            }
+
+                # 4. Merge course enrollments
+                res_enr = self.session.get(
+                    f"{self.supabase_url}/rest/v1/course_enrollments?select=*&order=enrolled_at.desc",
+                    headers=headers,
+                    timeout=8
+                )
+                if res_enr.ok:
+                    for enr in res_enr.json():
+                        uid = str(enr.get("user_id") or "")
+                        cid = enr.get("course_id")
+                        enr_id = str(enr.get("id"))
+                        prog_val = int(enr.get("progress_percentage") or 0)
+                        c_title = courses_map.get(cid) or "Course"
+                        if uid not in users_map:
+                            users_map[uid] = {
+                                "id": uid,
+                                "user_id": uid,
+                                "name": "Enrolled Student",
+                                "email": "",
+                                "avatar_url": None,
+                                "role": "student",
+                                "provider": "manual",
+                                "email_verified": False,
+                                "is_auth_user": False,
+                                "is_banned": False,
+                                "status": "Active",
+                                "created_at": str(enr.get("enrolled_at") or ""),
+                                "last_sign_in_at": "",
+                                "courses": [],
+                                "enrollment_ids": [],
+                                "courses_count": 0,
+                                "avg_progress": 0,
+                            }
+                        u_obj = users_map[uid]
+                        if not any(c.get("id") == cid for c in u_obj["courses"]):
+                            u_obj["courses"].append({
+                                "id": cid,
+                                "title": c_title,
+                                "enrollment_id": enr_id,
+                                "enrolled_date": str(enr.get("enrolled_at") or "")[:10],
+                                "progress": prog_val,
+                                "is_completed": bool(enr.get("is_completed")),
+                            })
+                            u_obj["enrollment_ids"].append(enr_id)
+
+                result = []
+                for u_obj in users_map.values():
+                    cnt = len(u_obj["courses"])
+                    u_obj["courses_count"] = cnt
+                    if cnt > 0:
+                        u_obj["avg_progress"] = round(sum(c["progress"] for c in u_obj["courses"]) / cnt)
+                    result.append(u_obj)
+
+                result.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+                return result
+            except Exception as e:
+                print(f"[Supabase] list_all_users warning: {e}")
+
+        # Local fallback
+        fallback_students = self.get_students()
+        local_map: Dict[str, Dict[str, Any]] = {}
+        for s in fallback_students:
+            uid = str(s.get("user_id") or s.get("id"))
+            if uid not in local_map:
+                local_map[uid] = {
+                    "id": uid,
+                    "user_id": uid,
+                    "name": s.get("name", "Student"),
+                    "email": s.get("email", ""),
+                    "avatar_url": s.get("avatar_url"),
+                    "role": "student",
+                    "provider": "local",
+                    "email_verified": False,
+                    "is_auth_user": False,
+                    "is_banned": False,
+                    "status": s.get("status", "Active"),
+                    "created_at": s.get("enrolled_date", ""),
+                    "last_sign_in_at": "",
+                    "courses": s.get("courses") or [{"id": s.get("course_id"), "title": s.get("course_title", "Course"), "enrollment_id": s.get("id"), "progress": 0}],
+                    "enrollment_ids": s.get("enrollment_ids") or [s.get("id")],
+                    "courses_count": s.get("courses_count", 1),
+                    "avg_progress": int(str(s.get("progress", "0")).replace("%", "") or 0),
+                }
+        return list(local_map.values())
+
+    def create_or_enroll_user(self, name: str, email: str, course_id: Optional[str] = None, role: str = "student") -> Dict[str, Any]:
+        """Creates a verified Supabase user + profile (if absent) and optionally enrolls them in a course."""
+        clean_email = email.strip().lower()
+        clean_name = name.strip()
+        raw_role = (role or "student").lower().strip()
+        if raw_role == "instructor":
+            raw_role = "teacher"
+        clean_role = raw_role if raw_role in {"student", "teacher", "admin"} else "student"
+        user_id = None
+
+        if self.supabase_url and self.supabase_key:
+            headers = self._get_headers()
+            # 1. Check existing profile first
+            prof_res = self.session.get(
+                f"{self.supabase_url}/rest/v1/profiles?email=eq.{urllib.parse.quote(clean_email)}&select=id",
+                headers=headers,
+                timeout=6
+            )
+            if prof_res.ok and prof_res.json():
+                user_id = str(prof_res.json()[0]["id"])
+            else:
+                # Try creating confirmed Supabase Auth user first
+                r_create = self.session.post(
+                    f"{self.supabase_url}/auth/v1/admin/users",
+                    headers=headers,
+                    json={
+                        "email": clean_email,
+                        "email_confirm": True,
+                        "user_metadata": {"full_name": clean_name, "role": clean_role}
+                    },
+                    timeout=8
+                )
+                if r_create.ok:
+                    user_id = str(r_create.json().get("id"))
+                else:
+                    # User might exist in Auth without profile row; search Auth users
+                    page = 1
+                    while page <= 10 and not user_id:
+                        r_list = self.session.get(
+                            f"{self.supabase_url}/auth/v1/admin/users?page={page}&per_page=100",
+                            headers=headers,
+                            timeout=8
+                        )
+                        if not r_list.ok:
+                            break
+                        au_list = r_list.json().get("users", [])
+                        for au in au_list:
+                            if (au.get("email") or "").strip().lower() == clean_email:
+                                user_id = str(au["id"])
+                                break
+                        if len(au_list) < 100:
+                            break
+                        page += 1
+
+                if not user_id:
+                    user_id = str(uuid.uuid4())
+
+                self.session.post(
+                    f"{self.supabase_url}/rest/v1/profiles",
+                    headers={**headers, "Prefer": "resolution=merge-duplicates"},
+                    json={"id": user_id, "email": clean_email, "full_name": clean_name, "role": clean_role},
+                    timeout=6
+                )
+
+            if course_id:
+                existing_enr = self.session.get(
+                    f"{self.supabase_url}/rest/v1/course_enrollments?user_id=eq.{user_id}&course_id=eq.{course_id}&select=id",
+                    headers=headers,
+                    timeout=5
+                )
+                if not (existing_enr.ok and existing_enr.json()):
+                    self.session.post(
+                        f"{self.supabase_url}/rest/v1/course_enrollments",
+                        headers=headers,
+                        json={
+                            "id": str(uuid.uuid4()),
+                            "user_id": user_id,
+                            "course_id": course_id,
+                            "progress_percentage": 0,
+                            "is_completed": False
+                        },
+                        timeout=8
+                    )
+        else:
+            if course_id:
+                return self.add_student(clean_name, clean_email, course_id)
+            user_id = str(uuid.uuid4())
+
+        users = self.list_all_users()
+        for u in users:
+            if u.get("user_id") == user_id or (u.get("email") or "").lower() == clean_email:
+                return u
+        return {"user_id": user_id, "name": clean_name, "email": clean_email, "role": clean_role, "status": "Active"}
+
+    def update_user_account(self, user_id: str, full_name: Optional[str] = None, role: Optional[str] = None, banned: Optional[bool] = None) -> Dict[str, Any]:
+        """Updates a user's name, role, or suspension (ban) state across Supabase Auth & profiles."""
+        clean_role = None
+        if role is not None:
+            r_norm = role.strip().lower()
+            if r_norm == "instructor":
+                r_norm = "teacher"
+            if r_norm not in {"student", "teacher", "admin"}:
+                raise ValueError("Role must be student, teacher, or admin.")
+            clean_role = r_norm
+
+        if self.supabase_url and self.supabase_key:
+            headers = self._get_headers()
+            prof_patch: Dict[str, Any] = {}
+            auth_patch: Dict[str, Any] = {}
+            user_meta_patch: Dict[str, Any] = {}
+
+            if full_name is not None and full_name.strip():
+                prof_patch["full_name"] = full_name.strip()
+                user_meta_patch["full_name"] = full_name.strip()
+            if clean_role is not None:
+                prof_patch["role"] = clean_role
+                user_meta_patch["role"] = clean_role
+            if user_meta_patch:
+                auth_patch["user_metadata"] = user_meta_patch
+            if banned is not None:
+                auth_patch["ban_duration"] = "876000h" if banned else "none"
+
+            if prof_patch:
+                rp = self.session.patch(
+                    f"{self.supabase_url}/rest/v1/profiles?id=eq.{user_id}",
+                    headers=headers,
+                    json=prof_patch,
+                    timeout=8
+                )
+                if not rp.ok:
+                    raise ValueError(f"Profile update failed: {rp.text}")
+            if auth_patch:
+                ra = self.session.put(
+                    f"{self.supabase_url}/auth/v1/admin/users/{user_id}",
+                    headers=headers,
+                    json=auth_patch,
+                    timeout=8
+                )
+                if not ra.ok:
+                    raise ValueError(f"Auth user update failed: {ra.text}")
+
+        return {"user_id": user_id, "full_name": full_name, "role": clean_role, "banned": banned}
+
+    def delete_user_account(self, user_id: str) -> bool:
+        """Permanently deletes a user account and all associated enrollments, progress, and Auth record."""
+        if self.supabase_url and self.supabase_key:
+            headers = self._get_headers()
+            for tbl, col in [
+                ("quiz_attempts", "user_id"),
+                ("assignment_submissions", "user_id"),
+                ("lesson_completions", "user_id"),
+                ("course_enrollments", "user_id"),
+                ("course_discussions", "user_id"),
+                ("profiles", "id"),
+            ]:
+                try:
+                    self.session.delete(f"{self.supabase_url}/rest/v1/{tbl}?{col}=eq.{user_id}", headers=headers, timeout=8)
+                except Exception as e:
+                    print(f"[Supabase] delete_user_account {tbl} notice: {e}")
+            try:
+                self.session.delete(f"{self.supabase_url}/auth/v1/admin/users/{user_id}", headers=headers, timeout=8)
+            except Exception as e:
+                print(f"[Supabase] delete Auth user notice: {e}")
+
+        store = self._read_local_store()
+        if isinstance(store.get("students"), list):
+            store["students"] = [s for s in store["students"] if str(s.get("user_id")) != user_id and str(s.get("id")) != user_id]
+            self._write_local_store(store)
+        return True
 
     def delete_student(self, student_id: str) -> bool:
         """Removes a student enrollment or all student enrollments from Supabase and local cache."""
@@ -2087,10 +2822,12 @@ class DBAdapter:
             
         # Fallback to local store check
         store = self._read_local_store()
-        for std in store.get("students", {}).values():
+        raw_students = store.get("students") or []
+        iterable_students = raw_students.values() if isinstance(raw_students, dict) else raw_students
+        for std in iterable_students:
             if std.get("course_id") == course_id:
                 s_email = std.get("email", "").strip().lower()
-                s_uid = str(std.get("id", "")).strip()
+                s_uid = str(std.get("user_id") or std.get("id") or "").strip()
                 if (norm_email and s_email == norm_email) or (norm_uid and s_uid == norm_uid):
                     return True
                     

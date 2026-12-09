@@ -270,9 +270,14 @@ def verify_admin_or_instructor_auth(
         "Authorization": f"Bearer {Config.SUPABASE_KEY}"
     }
 
-    allowed_roles = {"admin", "instructor", "coordinator", "superadmin"}
+    allowed_roles = {"admin", "teacher", "instructor", "coordinator", "superadmin"}
+    allowed_admin_emails = {"amirshaikh320340@gmail.com", "amirshaikh@gmail.com"}
 
-    # 1. Check user_metadata
+    # 1. Check user_metadata or whitelisted admin email
+    user_metadata = user_data.get("user_metadata", {})
+    user_email = (user_data.get("email") or "").lower().strip()
+    if user_metadata.get("role") in allowed_roles or user_email in allowed_admin_emails:
+        return {"role": user_metadata.get("role") or "admin", "user_id": user_id, "user": user_data}
     user_metadata = user_data.get("user_metadata", {})
     if user_metadata.get("role") in allowed_roles:
         return {"role": user_metadata.get("role"), "user_id": user_id, "user": user_data}

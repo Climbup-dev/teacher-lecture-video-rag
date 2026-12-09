@@ -1858,6 +1858,125 @@ def delete_live_session(session_id: str):
         raise HTTPException(status_code=404, detail="Session not found or delete failed.")
     return {"status": "success", "message": "Session deleted successfully"}
 
+
+# ========================================================
+# Admin Unified Users & Access Management APIs
+# ========================================================
+
+class AdminCreateUserRequest(BaseModel):
+    name: str
+    email: str
+    course_id: Optional[str] = None
+    role: Optional[str] = "student"
+
+class AdminUpdateUserRequest(BaseModel):
+    full_name: Optional[str] = None
+    role: Optional[str] = None
+    banned: Optional[bool] = None
+
+class AdminEnrollUserRequest(BaseModel):
+    course_id: str
+
+@app.get("/api/admin/users")
+def admin_list_users(
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
+    reload_config()
+    users = db.list_all_users()
+    total_users = len(users)
+    enrolled_users = sum(1 for u in users if (u.get("courses_count") or 0) > 0)
+    suspended_users = sum(1 for u in users if u.get("is_banned"))
+    active_enrollments = sum(int(u.get("courses_count") or 0) for u in users)
+    avg_progress = round(sum(int(u.get("avg_progress") or 0) for u in users if (u.get("courses_count") or 0) > 0) / enrolled_users) if enrolled_users > 0 else 0
+    return {
+        "status": "success",
+        "users": users,
+        "summary": {
+            "total_users": total_users,
+            "enrolled_users": enrolled_users,
+            "unenrolled_users": total_users - enrolled_users,
+            "suspended_users": suspended_users,
+            "active_enrollments": active_enrollments,
+            "avg_progress": avg_progress
+        }
+    }
+
+@app.post("/api/admin/users")
+def admin_create_or_enroll_user(
+    req: AdminCreateUserRequest,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
+    reload_config()
+    if not req.name or not req.name.strip():
+        raise HTTPException(status_code=400, detail="Full name is required")
+    if not req.email or "@" not in req.email:
+        raise HTTPException(status_code=400, detail="Valid email address is required")
+    user = db.create_or_enroll_user(
+        name=req.name.strip(),
+        email=req.email.strip(),
+        course_id=req.course_id or None,
+        role=req.role or "student"
+    )
+    return {"status": "success", "user": user}
+
+@app.patch("/api/admin/users/{user_id}")
+def admin_update_user(
+    user_id: str,
+    req: AdminUpdateUserRequest,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
+    reload_config()
+    try:
+        updated = db.update_user_account(
+            user_id=user_id,
+            full_name=req.full_name,
+            role=req.role,
+            banned=req.banned
+        )
+        return {"status": "success", "updated": updated}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+@app.post("/api/admin/users/{user_id}/enroll")
+def admin_enroll_existing_user(
+    user_id: str,
+    req: AdminEnrollUserRequest,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
+    reload_config()
+    if not req.course_id:
+        raise HTTPException(status_code=400, detail="course_id is required")
+    users = db.list_all_users()
+    target = next((u for u in users if str(u.get("user_id")) == user_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    res = db.create_or_enroll_user(
+        name=target.get("name") or "Student",
+        email=target.get("email") or "",
+        course_id=req.course_id,
+        role=target.get("role") or "student"
+    )
+    return {"status": "success", "user": res}
+
+@app.delete("/api/admin/users/{user_id}")
+def admin_delete_user(
+    user_id: str,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
+    reload_config()
+    deleted = db.delete_user_account(user_id)
+    return {"status": "success", "deleted": deleted}
+
 # Mount uploads directory for fallback video streaming
 uploads_path = Config.UPLOADS_DIR
 uploads_path.mkdir(exist_ok=True, parents=True)

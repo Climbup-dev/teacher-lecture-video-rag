@@ -1,37 +1,40 @@
-// ClimbUp Mentor Studio - Hierarchical LMS Controller (Course -> Videos -> Notes & Assignments)
+// ClimbUp Mentor Studio - Hierarchical LMS Controller (Courses -> Videos & Resources -> Users & Live Classes)
 
 // ==========================================
-// TOP-LEVEL SHARED STATE (Accessible across all views & studios)
+// TOP-LEVEL SHARED STATE
 // ==========================================
-let currentCourseId = "course-applied-ai-rag";
+let currentCourseId = "";
 let coursesCache = [];
 let allLessonsCache = [];
 let courseResourcesCache = [];
-let currentLessonId = null;
-let currentUtterances = [];
-let currentChunks = [];
-let isVideoPlaying = false;
 
 // Attach to window for robust inter-module access
 window.currentCourseId = currentCourseId;
 window.coursesCache = coursesCache;
 window.allLessonsCache = allLessonsCache;
 window.courseResourcesCache = courseResourcesCache;
-window.currentLessonId = currentLessonId;
+window.__adminAccessToken = "";
 
 // Upload modal state
 let modalVideoMode = "file";
 let modalSelectedVideoFile = null;
 
 document.addEventListener("DOMContentLoaded", () => {
-  // Auto-detect Backend API Host (supports port 8000, 8080, Live Server 5500, and Cloud Run)
+  // Auto-detect Backend API Host
   const isLocalDevPort = (window.location.port === "5500" || window.location.port === "3000" || window.location.protocol === "file:");
   const API_BASE = isLocalDevPort ? "http://127.0.0.1:8000" : "";
-  
+
   const originalFetch = window.fetch;
-  window.fetch = function(url, options) {
+  window.fetch = function(url, options = {}) {
     if (typeof url === "string" && url.startsWith("/api/")) {
       url = API_BASE + url;
+      if (window.__adminAccessToken) {
+        const hdrs = new Headers(options.headers || {});
+        if (!hdrs.has("Authorization")) {
+          hdrs.set("Authorization", `Bearer ${window.__adminAccessToken}`);
+        }
+        options = { ...options, headers: hdrs };
+      }
     }
     return originalFetch(url, options);
   };
@@ -43,7 +46,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnHeaderCreateCourse = document.getElementById("btn-header-create-course");
   const viewPanels = document.querySelectorAll(".view-panel");
 
-  // Strictly 2 Workspace Tabs (Courses & Students)
+  // Workspace Tabs (Courses, Users & Students, Live Classes)
   const tabBtnCourses = document.getElementById("tab-btn-courses");
   const tabBtnStudents = document.getElementById("tab-btn-students");
   const tabCoursesCount = document.getElementById("tab-courses-count");
@@ -55,25 +58,30 @@ document.addEventListener("DOMContentLoaded", () => {
   const tabNavCourseName = document.getElementById("tab-nav-course-name");
   const tabNavCourseDetail = document.getElementById("tab-nav-course-detail");
 
-  // Tab 2: Students Management Elements
+  // Tab 2: Users & Students Management Elements
   const btnShowEnrollStudent = document.getElementById("btn-show-enroll-student");
+  const btnRefreshUsers = document.getElementById("btn-refresh-users");
   const btnHideEnrollStudent = document.getElementById("btn-hide-enroll-student");
   const btnCancelEnrollStudent = document.getElementById("btn-cancel-enroll-student");
   const enrollStudentPanel = document.getElementById("enroll-student-panel");
   const enrollStudentForm = document.getElementById("enroll-student-form");
   const enrollStudentName = document.getElementById("enroll-student-name");
   const enrollStudentEmail = document.getElementById("enroll-student-email");
+  const enrollStudentRole = document.getElementById("enroll-student-role");
   const enrollStudentCourse = document.getElementById("enroll-student-course");
   const enrollStudentFeedback = document.getElementById("enroll-student-feedback");
   const studentSearchInput = document.getElementById("student-search-input");
   const studentCourseFilter = document.getElementById("student-course-filter");
+  const userStatusFilterPills = document.querySelectorAll("#user-status-filters .user-filter-pill");
   const studentsTableBody = document.getElementById("students-table-body");
+  const kpiTotalUsers = document.getElementById("kpi-total-users");
   const kpiTotalStudents = document.getElementById("kpi-total-students");
   const kpiActiveEnrolledCourses = document.getElementById("kpi-active-enrolled-courses");
-  const kpiTotalDoubtsAsked = document.getElementById("kpi-total-doubts-asked");
   const kpiAvgProgress = document.getElementById("kpi-avg-progress");
 
+  let usersDirectoryCache = [];
   let studentsCache = [];
+  let currentUserStatusFilter = "all";
 
   // KPI Dashboard Cards
   const kpiTotalCourses = document.getElementById("kpi-total-courses");
@@ -122,7 +130,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const cdStudentsTableBody = document.getElementById("cd-students-table-body");
   const cdKpiEnrolled = document.getElementById("cd-kpi-enrolled");
   const cdKpiAvgProgress = document.getElementById("cd-kpi-avg-progress");
-  const cdKpiDoubts = document.getElementById("cd-kpi-doubts");
+  const cdKpiActive = document.getElementById("cd-kpi-active");
   const cdKpiCompleted = document.getElementById("cd-kpi-completed");
   const btnCdEnrollStudent = document.getElementById("btn-cd-enroll-student");
   const btnQuickAddVideo = document.getElementById("btn-quick-add-video");
@@ -171,46 +179,12 @@ document.addEventListener("DOMContentLoaded", () => {
   const modalMatFeedback = document.getElementById("modal-mat-feedback");
   const modalBtnSubmitMat = document.getElementById("modal-btn-submit-mat");
 
-  // Studio & Player Elements
-  const btnBackToCourseFromStudio = document.getElementById("btn-back-to-course-from-studio");
-  const studioBackCourseName = document.getElementById("studio-back-course-name");
-  const video = document.getElementById("lecture-video");
-  const driveIframe = document.getElementById("drive-iframe");
-  const videoOverlay = document.getElementById("video-overlay");
-  const btnOverlayPlay = document.getElementById("btn-overlay-play");
-  const ctrlPlayPause = document.getElementById("ctrl-play-pause");
-  const iconPlay = document.getElementById("icon-play");
-  const iconPause = document.getElementById("icon-pause");
-  const seekBar = document.getElementById("seek-bar");
-  const timeCurrent = document.getElementById("time-current");
-  const timeDuration = document.getElementById("time-duration");
-  const playbackSpeed = document.getElementById("playback-speed");
-  const studioLectureSelect = document.getElementById("studio-lecture-select");
-  const lectureTitle = document.getElementById("lecture-title");
-  const lectureCategory = document.getElementById("lecture-category");
-  const currentConceptName = document.getElementById("current-concept-name");
-  const uttCount = document.getElementById("utt-count");
-  const chunkCount = document.getElementById("chunk-count");
-  const utterancesContainer = document.getElementById("utterances-container");
-  const chunksContainer = document.getElementById("chunks-container");
-  const studioSubtabBtns = document.querySelectorAll(".subtab-btn");
-  const studioSubtabContents = document.querySelectorAll(".subtab-content");
-  const studioMaterialsList = document.getElementById("studio-materials-list");
-  const btnStudioAddMaterial = document.getElementById("btn-studio-add-material");
-
-  // AI Chat Elements
-  const chatMessages = document.getElementById("chat-messages");
-  const chatForm = document.getElementById("chat-form");
-  const chatInput = document.getElementById("chat-input");
-  const btnClearChat = document.getElementById("btn-clear-chat");
-  const chipsScroll = document.querySelector(".chips-scroll");
-
-  // Settings Modal Elements
+  // Infrastructure Status Modal Elements
   const settingsModal = document.getElementById("settings-modal");
   const btnSettings = document.getElementById("btn-settings");
   const btnCloseSettings = document.getElementById("btn-close-settings");
   const btnCancelSettings = document.getElementById("btn-cancel-settings");
-  const settingsForm = document.getElementById("settings-form");
+  const btnRefreshInfra = document.getElementById("btn-refresh-infra");
 
   // ==========================================
   // 1. PAGE VIEW SWITCHER
@@ -224,8 +198,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
 
-    // Update active state on the two navbar tabs
-    if (viewName === "courses" || viewName === "course-detail" || viewName === "lecture-studio") {
+    if (viewName === "courses" || viewName === "course-detail") {
       if (tabBtnCourses) tabBtnCourses.classList.add("active");
       if (tabBtnStudents) tabBtnStudents.classList.remove("active");
     } else if (viewName === "students") {
@@ -236,8 +209,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (viewName === "courses") {
       renderCourseCards(coursesCache);
-    } else if (viewName === "lecture-studio") {
-      syncStudioLecturePicker();
     }
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -249,7 +220,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Strictly 2 Workspace Tabs: Courses and Students
   if (tabBtnCourses) {
     tabBtnCourses.addEventListener("click", () => {
       switchView("courses");
@@ -279,17 +249,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  if (btnBackToCourseFromStudio) {
-    btnBackToCourseFromStudio.addEventListener("click", () => {
-      resetChatSession();
-      if (currentCourseId) {
-        openCourseWorkspace(currentCourseId);
-      } else {
-        switchView("courses");
-      }
-    });
-  }
-
   if (btnCdRefresh) {
     btnCdRefresh.addEventListener("click", () => {
       if (currentCourseId) {
@@ -299,115 +258,135 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // ==========================================
-  // 1C. STUDENTS MANAGEMENT (Tab 2)
+  // 1C. USERS & STUDENTS DIRECTORY MANAGEMENT (Tab 2)
   // ==========================================
+  function flattenUsersToStudentsCache(usersList) {
+    const flat = [];
+    (usersList || []).forEach(u => {
+      (u.courses || []).forEach(c => {
+        flat.push({
+          id: c.enrollment_id,
+          user_id: u.user_id || u.id,
+          name: u.name,
+          email: u.email,
+          avatar_url: u.avatar_url || null,
+          course_id: c.id,
+          course_title: c.title,
+          enrolled_date: c.enrolled_date || "",
+          progress: `${c.progress || 0}%`,
+          status: c.is_completed ? "Completed" : (u.is_banned ? "Suspended" : "Active")
+        });
+      });
+    });
+    return flat;
+  }
+
+  function buildUsersFromLegacyStudents(enrollmentsList) {
+    const map = new Map();
+    (enrollmentsList || []).forEach(std => {
+      const email = (std.email || "").toLowerCase().trim();
+      const key = std.user_id ? String(std.user_id) : (email || String(std.id));
+      if (!map.has(key)) {
+        map.set(key, {
+          id: key,
+          user_id: std.user_id || key,
+          name: std.name || "Student",
+          email: std.email || "",
+          avatar_url: std.avatar_url || null,
+          role: "student",
+          provider: "email",
+          email_verified: true,
+          is_auth_user: false,
+          is_banned: false,
+          status: std.status || "Active",
+          created_at: std.enrolled_date || "",
+          last_sign_in_at: "",
+          courses: [],
+          enrollment_ids: [],
+          courses_count: 0,
+          avg_progress: 0
+        });
+      }
+      const userObj = map.get(key);
+      const addCourse = (enr) => {
+        const cid = enr.course_id || enr.id;
+        if (cid && !userObj.courses.some(c => c.id === cid)) {
+          userObj.courses.push({
+            id: cid,
+            title: enr.title || enr.course_title || "Course",
+            enrollment_id: enr.enrollment_id || enr.id || std.id,
+            enrolled_date: enr.enrolled_date || std.enrolled_date || "",
+            progress: parseInt(enr.progress !== undefined ? enr.progress : std.progress) || 0,
+            is_completed: false
+          });
+        }
+      };
+      if (Array.isArray(std.courses) && std.courses.length > 0) {
+        std.courses.forEach(addCourse);
+      } else {
+        addCourse(std);
+      }
+    });
+    return Array.from(map.values()).map(u => {
+      const cnt = u.courses.length;
+      u.courses_count = cnt;
+      u.avg_progress = cnt > 0 ? Math.round(u.courses.reduce((s, c) => s + c.progress, 0) / cnt) : 0;
+      u.enrollment_ids = u.courses.map(c => c.enrollment_id);
+      return u;
+    });
+  }
+
   async function loadStudents() {
     try {
-      const res = await fetch("/api/students");
+      const res = await fetch("/api/admin/users");
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data)) {
-          studentsCache = data;
-        } else {
-          studentsCache = [];
-        }
+        usersDirectoryCache = Array.isArray(data.users) ? data.users : [];
+        studentsCache = flattenUsersToStudentsCache(usersDirectoryCache);
       } else {
-        studentsCache = [];
+        throw new Error(`HTTP ${res.status}`);
       }
     } catch (err) {
-      console.warn("Could not fetch students from API:", err);
-      studentsCache = [];
+      console.warn("Admin users endpoint fallback to /api/students:", err);
+      try {
+        const r2 = await fetch("/api/students");
+        if (r2.ok) {
+          const data2 = await r2.json();
+          studentsCache = Array.isArray(data2) ? data2 : [];
+          usersDirectoryCache = buildUsersFromLegacyStudents(studentsCache);
+        } else {
+          studentsCache = [];
+          usersDirectoryCache = [];
+        }
+      } catch {
+        studentsCache = [];
+        usersDirectoryCache = [];
+      }
     }
 
     updateStudentKPIs();
     syncStudentCourseDropdowns();
     renderStudentsTable();
   }
-
-  // Group raw enrollment records into unique student records
-  function getUniqueStudents(enrollmentsList) {
-    const map = new Map();
-
-    (enrollmentsList || []).forEach(std => {
-      const email = (std.email || "").toLowerCase().trim();
-      const key = email || (std.user_id ? String(std.user_id) : (std.name ? std.name.toLowerCase().trim() : std.id));
-
-      if (!map.has(key)) {
-        map.set(key, {
-          key: key,
-          user_id: std.user_id,
-          name: std.name || "Student",
-          email: std.email || "student@university.edu",
-          avatar_url: std.avatar_url || null,
-          enrollments: []
-        });
-      }
-
-      const student = map.get(key);
-
-      const addEnrollment = (enr) => {
-        const cid = enr.course_id || enr.id;
-        if (!student.enrollments.some(existing => existing.course_id === cid)) {
-          student.enrollments.push({
-            id: enr.enrollment_id || enr.id || std.id,
-            course_id: cid,
-            course_title: enr.title || enr.course_title || "General Course",
-            enrolled_date: enr.enrolled_date || std.enrolled_date || "2026-10-18",
-            progress: parseInt(enr.progress !== undefined ? enr.progress : std.progress) || 0,
-            doubts_asked: parseInt(enr.doubts_asked !== undefined ? enr.doubts_asked : std.doubts_asked) || 0,
-            status: enr.status || std.status || "Active"
-          });
-        }
-      };
-
-      if (Array.isArray(std.courses) && std.courses.length > 0) {
-        std.courses.forEach(addEnrollment);
-      } else {
-        addEnrollment(std);
-      }
-    });
-
-    return Array.from(map.values()).map(student => {
-      const count = student.enrollments.length;
-      const totalProg = student.enrollments.reduce((sum, e) => sum + e.progress, 0);
-      const avgProg = count > 0 ? Math.round(totalProg / count) : 0;
-      const totalDoubts = student.enrollments.reduce((sum, e) => sum + e.doubts_asked, 0);
-
-      const dates = student.enrollments.map(e => e.enrolled_date).filter(Boolean).sort();
-      const enrolledDate = dates.length > 0 ? dates[0] : "2026-10-18";
-
-      const hasActive = student.enrollments.some(e => (e.status || "").toLowerCase() === "active");
-
-      return {
-        ...student,
-        coursesCount: count,
-        avgProgress: avgProg,
-        totalDoubts: totalDoubts,
-        enrolledDate: enrolledDate,
-        status: hasActive ? "Active" : (student.enrollments[0]?.status || "Active"),
-        enrollmentIds: student.enrollments.map(e => e.id)
-      };
-    });
-  }
+  window.loadUsersDirectory = loadStudents;
 
   function updateStudentKPIs() {
-    const uniqueStudents = getUniqueStudents(studentsCache);
-    const total = uniqueStudents.length;
-    if (tabStudentsCount) tabStudentsCount.textContent = total;
-    if (kpiTotalStudents) kpiTotalStudents.textContent = total;
+    const totalUsers = usersDirectoryCache.length;
+    const enrolledUsersList = usersDirectoryCache.filter(u => (u.courses_count || 0) > 0);
+    const enrolledStudents = enrolledUsersList.length;
+    const totalEnrollments = usersDirectoryCache.reduce((sum, u) => sum + (u.courses_count || 0), 0);
 
-    const uniqueCourses = new Set(studentsCache.map(s => s.course_id || s.course_title).filter(Boolean)).size;
-    if (kpiActiveEnrolledCourses) kpiActiveEnrolledCourses.textContent = uniqueCourses;
-
-    const totalDoubts = studentsCache.reduce((sum, s) => sum + (parseInt(s.doubts_asked) || 0), 0);
-    if (kpiTotalDoubtsAsked) kpiTotalDoubtsAsked.textContent = totalDoubts;
+    if (tabStudentsCount) tabStudentsCount.textContent = totalUsers;
+    if (kpiTotalUsers) kpiTotalUsers.textContent = totalUsers;
+    if (kpiTotalStudents) kpiTotalStudents.textContent = enrolledStudents;
+    if (kpiActiveEnrolledCourses) kpiActiveEnrolledCourses.textContent = totalEnrollments;
 
     if (kpiAvgProgress) {
-      if (total === 0) {
+      if (enrolledStudents === 0) {
         kpiAvgProgress.textContent = "0%";
       } else {
-        const totalProgress = uniqueStudents.reduce((sum, s) => sum + s.avgProgress, 0);
-        kpiAvgProgress.textContent = Math.round(totalProgress / total) + "%";
+        const totalProg = enrolledUsersList.reduce((sum, u) => sum + (u.avg_progress || 0), 0);
+        kpiAvgProgress.textContent = Math.round(totalProg / enrolledStudents) + "%";
       }
     }
   }
@@ -415,7 +394,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function syncStudentCourseDropdowns() {
     if (enrollStudentCourse) {
       const prevVal = enrollStudentCourse.value;
-      enrollStudentCourse.innerHTML = '<option value="">Select a Course...</option>';
+      enrollStudentCourse.innerHTML = '<option value="">Account Only (No Course Yet)</option>';
       coursesCache.forEach(c => {
         const opt = document.createElement("option");
         opt.value = c.id;
@@ -427,7 +406,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (studentCourseFilter) {
       const prevVal = studentCourseFilter.value;
-      studentCourseFilter.innerHTML = '<option value="all">All Enrolled Courses</option>';
+      studentCourseFilter.innerHTML = '<option value="all">All Courses</option>';
       coursesCache.forEach(c => {
         const opt = document.createElement("option");
         opt.value = c.id;
@@ -444,16 +423,20 @@ document.addEventListener("DOMContentLoaded", () => {
     const searchTerm = (studentSearchInput?.value || "").toLowerCase().trim();
     const filterCourse = studentCourseFilter?.value || "all";
 
-    const uniqueStudents = getUniqueStudents(studentsCache);
+    const filtered = usersDirectoryCache.filter(u => {
+      if (currentUserStatusFilter === "enrolled" && (u.courses_count || 0) === 0) return false;
+      if (currentUserStatusFilter === "unenrolled" && (u.courses_count || 0) > 0) return false;
+      if (currentUserStatusFilter === "staff" && !["admin", "teacher"].includes((u.role || "").toLowerCase())) return false;
+      if (currentUserStatusFilter === "suspended" && !u.is_banned) return false;
 
-    const filtered = uniqueStudents.filter(std => {
       const matchesCourse = filterCourse === "all" ||
-        std.enrollments.some(e => e.course_id === filterCourse);
+        (u.courses || []).some(c => c.id === filterCourse);
 
       const matchesSearch = !searchTerm ||
-        (std.name && std.name.toLowerCase().includes(searchTerm)) ||
-        (std.email && std.email.toLowerCase().includes(searchTerm)) ||
-        std.enrollments.some(e => e.course_title && e.course_title.toLowerCase().includes(searchTerm));
+        (u.name && u.name.toLowerCase().includes(searchTerm)) ||
+        (u.email && u.email.toLowerCase().includes(searchTerm)) ||
+        (u.role && u.role.toLowerCase().includes(searchTerm)) ||
+        (u.courses || []).some(c => c.title && c.title.toLowerCase().includes(searchTerm));
 
       return matchesCourse && matchesSearch;
     });
@@ -461,20 +444,25 @@ document.addEventListener("DOMContentLoaded", () => {
     if (filtered.length === 0) {
       studentsTableBody.innerHTML = `
         <tr>
-          <td colspan="7" style="text-align: center; padding: 48px; color: var(--text-muted);">
+          <td colspan="6" style="text-align: center; padding: 48px; color: var(--text-muted);">
             <div style="font-size: 2rem; margin-bottom: 8px;">👥</div>
-            <div style="font-size: 0.95rem; font-weight: 600; color: #fff;">No Students Found</div>
-            <p style="font-size: 0.8rem; margin-top: 4px;">Try adjusting your search query or enroll a new student.</p>
+            <div style="font-size: 0.95rem; font-weight: 600; color: #fff;">No Users Match Filter</div>
+            <p style="font-size: 0.8rem; margin-top: 4px;">Try another filter or click "+ Add / Enroll User" to add someone.</p>
           </td>
         </tr>`;
       return;
     }
 
-    studentsTableBody.innerHTML = filtered.map(std => {
-      const initials = std.name ? std.name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2) : "ST";
-      const avatarHtml = std.avatar_url
-        ? `<img src="${escapeHtml(std.avatar_url)}" alt="${escapeHtml(std.name)}" onerror="this.remove();">`
+    studentsTableBody.innerHTML = filtered.map(u => {
+      const uid = u.user_id || u.id;
+      const initials = u.name ? u.name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2) : "US";
+      const avatarHtml = u.avatar_url
+        ? `<img src="${escapeHtml(u.avatar_url)}" alt="${escapeHtml(u.name)}" onerror="this.remove();">`
         : initials;
+      const joinedDate = u.created_at ? String(u.created_at).slice(0, 10) : "—";
+      const unenrolledCourses = coursesCache.filter(c => !(u.courses || []).some(uc => uc.id === c.id));
+      const statusClass = u.is_banned ? "suspended" : ((u.courses_count || 0) > 0 ? "active" : "unenrolled");
+      const statusLabel = u.is_banned ? "Suspended" : ((u.courses_count || 0) > 0 ? "Enrolled" : "Registered");
 
       return `
         <tr>
@@ -482,113 +470,199 @@ document.addEventListener("DOMContentLoaded", () => {
             <div class="student-profile">
               <div class="student-avatar">${avatarHtml}</div>
               <div class="student-name-group">
-                <span class="student-name">${escapeHtml(std.name)}</span>
-                <span class="student-email">${escapeHtml(std.email)}</span>
+                <span class="student-name">${escapeHtml(u.name)}</span>
+                <span class="student-email">${escapeHtml(u.email)}</span>
+                <div class="user-meta-sub">
+                  <span>${escapeHtml((u.provider || "email").toUpperCase())}</span>
+                  <span>&bull;</span>
+                  <span>Joined ${escapeHtml(joinedDate)}</span>
+                  ${u.email_verified ? `<span class="user-verified-dot">&bull; Verified</span>` : ""}
+                </div>
               </div>
             </div>
           </td>
           <td>
-            <div class="student-courses-cell">
-              <span class="student-courses-count-pill">
-                📚 ${std.coursesCount} ${std.coursesCount === 1 ? 'Course' : 'Courses'}
-              </span>
-              <div class="student-courses-chips">
-                ${std.enrollments.map(e => `
-                  <span class="student-course-badge" title="${escapeHtml(e.course_title)}">
-                    🎓 ${escapeHtml(e.course_title)}
-                    ${std.coursesCount > 1 ? `<button type="button" class="btn-remove-course-enr" data-enr-id="${e.id}" data-student-name="${escapeHtml(std.name)}" data-course-title="${escapeHtml(e.course_title)}" title="Unenroll from ${escapeHtml(e.course_title)}">×</button>` : ''}
-                  </span>
-                `).join("")}
-              </div>
-            </div>
+            <select class="user-role-select" data-user-id="${escapeHtml(uid)}" title="Change account role">
+              <option value="student" ${u.role === "student" ? "selected" : ""}>Student</option>
+              <option value="teacher" ${u.role === "teacher" ? "selected" : ""}>Teacher</option>
+              <option value="admin" ${u.role === "admin" ? "selected" : ""}>Admin</option>
+            </select>
           </td>
-          <td style="color: var(--text-muted); font-size: 0.82rem; white-space: nowrap;">
-            ${escapeHtml(std.enrolledDate)}
+          <td>
+            <div class="student-courses-cell">
+              ${u.courses_count > 0 ? `
+                <div class="student-courses-chips">
+                  ${(u.courses || []).map(c => `
+                    <span class="student-course-badge" title="${escapeHtml(c.title)}">
+                      🎓 ${escapeHtml(c.title)}
+                      <button type="button" class="btn-remove-course-enr" data-enr-id="${escapeHtml(c.enrollment_id)}" data-student-name="${escapeHtml(u.name)}" data-course-title="${escapeHtml(c.title)}" title="Remove from ${escapeHtml(c.title)}">×</button>
+                    </span>
+                  `).join("")}
+                </div>
+              ` : `<span style="font-size: 0.78rem; color: var(--text-muted);">No course assigned</span>`}
+              ${unenrolledCourses.length > 0 ? `
+                <div class="user-quick-enroll-row">
+                  <select class="user-quick-enroll-select" data-user-id="${escapeHtml(uid)}">
+                    <option value="">+ Assign course...</option>
+                    ${unenrolledCourses.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.title)}</option>`).join("")}
+                  </select>
+                </div>
+              ` : ""}
+            </div>
           </td>
           <td>
             <div class="student-progress-wrap">
               <div class="progress-info">
-                <span>Avg Progress</span>
-                <span>${std.avgProgress}%</span>
+                <span>${u.courses_count || 0} ${u.courses_count === 1 ? "Course" : "Courses"}</span>
+                <span>${u.avg_progress || 0}%</span>
               </div>
               <div class="progress-track">
-                <div class="progress-fill" style="width: ${std.avgProgress}%;"></div>
+                <div class="progress-fill" style="width: ${u.avg_progress || 0}%;"></div>
               </div>
             </div>
           </td>
           <td>
-            <span class="student-doubts-pill">
-              🤖 ${std.totalDoubts} doubts
-            </span>
-          </td>
-          <td>
-            <span class="student-status-pill active">
-              <span class="dot"></span> ${escapeHtml(std.status)}
+            <span class="student-status-pill ${statusClass}">
+              <span class="dot"></span> ${statusLabel}
             </span>
           </td>
           <td style="text-align: right;">
-            <button class="btn-student-delete" data-student-key="${std.key}" title="Unenroll Student from all courses">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polyline points="3 6 5 6 21 6"></polyline>
-                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg>
-              Unenroll
-            </button>
+            <div class="user-action-group">
+              <button type="button" class="${u.is_banned ? "btn-user-activate" : "btn-user-suspend"} btn-toggle-user-ban" data-user-id="${escapeHtml(uid)}" data-banned="${u.is_banned ? "true" : "false"}" data-user-name="${escapeHtml(u.name)}" title="${u.is_banned ? "Reactivate account" : "Suspend user access"}">
+                ${u.is_banned ? "Activate" : "Suspend"}
+              </button>
+              <button type="button" class="btn-student-delete btn-delete-user-account" data-user-id="${escapeHtml(uid)}" data-user-name="${escapeHtml(u.name)}" data-user-email="${escapeHtml(u.email)}" title="Permanently delete user and all enrollments">
+                Delete
+              </button>
+            </div>
           </td>
         </tr>`;
     }).join("");
 
-    // Unenroll student from all courses
-    studentsTableBody.querySelectorAll(".btn-student-delete").forEach(btn => {
-      btn.addEventListener("click", async () => {
-        const studentKey = btn.dataset.studentKey;
-        const currentUnique = getUniqueStudents(studentsCache);
-        const targetStd = currentUnique.find(s => s.key === studentKey);
-        const stdName = targetStd ? targetStd.name : "this student";
-        const numCourses = targetStd ? targetStd.coursesCount : 1;
-
-        if (!confirm(`Are you sure you want to unenroll ${stdName} from ${numCourses > 1 ? `all ${numCourses} courses` : 'the course'}?`)) return;
-
-        btn.disabled = true;
-        btn.textContent = "Unenrolling...";
-
-        const idsToDelete = targetStd ? targetStd.enrollmentIds : [];
+    // Role change
+    studentsTableBody.querySelectorAll(".user-role-select").forEach(sel => {
+      sel.addEventListener("change", async () => {
+        const uid = sel.dataset.userId;
+        const newRole = sel.value;
+        sel.disabled = true;
         try {
-          await Promise.all(idsToDelete.map(id => fetch(`/api/students/${id}`, { method: "DELETE" })));
-        } catch (e) {
-          console.warn("Delete API call failed, removing locally:", e);
+          const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ role: newRole })
+          });
+          if (!res.ok) throw new Error("Failed to update role");
+          const target = usersDirectoryCache.find(u => (u.user_id || u.id) === uid);
+          if (target) target.role = newRole;
+        } catch (err) {
+          alert("Could not update role: " + err.message);
+          await loadStudents();
+        } finally {
+          sel.disabled = false;
         }
-
-        studentsCache = studentsCache.filter(s => !idsToDelete.includes(s.id));
-        updateStudentKPIs();
-        renderStudentsTable();
       });
     });
 
-    // Unenroll from a single specific course
+    // Quick assign course
+    studentsTableBody.querySelectorAll(".user-quick-enroll-select").forEach(sel => {
+      sel.addEventListener("change", async () => {
+        const courseId = sel.value;
+        const uid = sel.dataset.userId;
+        if (!courseId) return;
+        sel.disabled = true;
+        try {
+          const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/enroll`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ course_id: courseId })
+          });
+          if (!res.ok) throw new Error("Enrollment failed");
+          await loadStudents();
+        } catch (err) {
+          alert("Failed to assign course: " + err.message);
+          sel.value = "";
+          sel.disabled = false;
+        }
+      });
+    });
+
+    // Unenroll from a single course chip
     studentsTableBody.querySelectorAll(".btn-remove-course-enr").forEach(btn => {
       btn.addEventListener("click", async (e) => {
         e.stopPropagation();
         const enrId = btn.dataset.enrId;
-        const stdName = btn.dataset.studentName || "Student";
+        const stdName = btn.dataset.studentName || "User";
         const courseTitle = btn.dataset.courseTitle || "course";
-
-        if (!confirm(`Unenroll ${stdName} from "${courseTitle}"?`)) return;
-
+        if (!confirm(`Remove ${stdName} from "${courseTitle}"?`)) return;
         try {
-          await fetch(`/api/students/${enrId}`, { method: "DELETE" });
+          await fetch(`/api/students/${encodeURIComponent(enrId)}`, { method: "DELETE" });
         } catch (err) {
-          console.warn("Delete single course enrollment error:", err);
+          console.warn("Unenroll error:", err);
         }
+        await loadStudents();
+      });
+    });
 
-        studentsCache = studentsCache.filter(s => s.id !== enrId);
-        updateStudentKPIs();
-        renderStudentsTable();
+    // Suspend / Activate user
+    studentsTableBody.querySelectorAll(".btn-toggle-user-ban").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const uid = btn.dataset.userId;
+        const currentlyBanned = btn.dataset.banned === "true";
+        const userName = btn.dataset.userName || "this user";
+        const nextBanned = !currentlyBanned;
+        if (!confirm(`${nextBanned ? "Suspend" : "Reactivate"} access for ${userName}?`)) return;
+        btn.disabled = true;
+        try {
+          const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ banned: nextBanned })
+          });
+          if (!res.ok) throw new Error("Action failed");
+          await loadStudents();
+        } catch (err) {
+          alert("Failed to update user status: " + err.message);
+          btn.disabled = false;
+        }
+      });
+    });
+
+    // Permanently delete user account
+    studentsTableBody.querySelectorAll(".btn-delete-user-account").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const uid = btn.dataset.userId;
+        const uName = btn.dataset.userName || "this user";
+        const uEmail = btn.dataset.userEmail || "";
+        if (!confirm(`Permanently delete "${uName}" (${uEmail}) and all their enrollments/progress? This cannot be undone.`)) return;
+        btn.disabled = true;
+        btn.textContent = "Deleting...";
+        try {
+          const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}`, { method: "DELETE" });
+          if (!res.ok) throw new Error("Delete failed");
+          await loadStudents();
+        } catch (err) {
+          alert("Failed to delete user: " + err.message);
+          btn.disabled = false;
+          btn.textContent = "Delete";
+        }
       });
     });
   }
 
-  // Toggle Enroll Student Form
+  userStatusFilterPills.forEach(pill => {
+    pill.addEventListener("click", () => {
+      userStatusFilterPills.forEach(p => p.classList.remove("active"));
+      pill.classList.add("active");
+      currentUserStatusFilter = pill.dataset.filter || "all";
+      renderStudentsTable();
+    });
+  });
+
+  if (btnRefreshUsers) {
+    btnRefreshUsers.addEventListener("click", loadStudents);
+  }
+
+  // Toggle Add / Enroll User Form
   if (btnShowEnrollStudent && enrollStudentPanel) {
     btnShowEnrollStudent.addEventListener("click", () => {
       const isHidden = enrollStudentPanel.style.display === "none";
@@ -621,75 +695,63 @@ document.addEventListener("DOMContentLoaded", () => {
     studentCourseFilter.addEventListener("change", renderStudentsTable);
   }
 
-  // Enroll Student Form Submit
+  // Add / Enroll User Form Submit
   if (enrollStudentForm) {
     enrollStudentForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const name = enrollStudentName ? enrollStudentName.value.trim() : "";
       const email = enrollStudentEmail ? enrollStudentEmail.value.trim() : "";
+      const role = enrollStudentRole ? enrollStudentRole.value : "student";
       const courseId = enrollStudentCourse ? enrollStudentCourse.value : "";
 
-      if (!name || !email || !courseId) {
+      if (!name || !email) {
         if (enrollStudentFeedback) {
-          enrollStudentFeedback.textContent = "Please fill in all required fields.";
+          enrollStudentFeedback.textContent = "Full Name and Email are required.";
           enrollStudentFeedback.style.color = "#fda4af";
         }
         return;
       }
 
-      const selectedCourse = coursesCache.find(c => c.id === courseId);
-      const courseTitle = selectedCourse ? selectedCourse.title : "University Course";
-
       const submitBtn = document.getElementById("btn-submit-enroll-student");
       if (submitBtn) submitBtn.disabled = true;
       if (enrollStudentFeedback) {
-        enrollStudentFeedback.textContent = "Enrolling student...";
+        enrollStudentFeedback.textContent = "Saving user account...";
         enrollStudentFeedback.style.color = "#a5b4fc";
       }
 
       try {
-        const res = await fetch("/api/students", {
+        const res = await fetch("/api/admin/users", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, email, course_id: courseId })
+          body: JSON.stringify({
+            name,
+            email,
+            role,
+            course_id: courseId || null
+          })
         });
-
-        if (res.ok) {
-          const newStudent = await res.json();
-          studentsCache.unshift(newStudent);
-        } else {
-          throw new Error("Enroll API failed");
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || "Could not create user");
         }
+        if (enrollStudentFeedback) {
+          enrollStudentFeedback.textContent = courseId ? "✓ User saved & enrolled in course!" : "✓ User account created!";
+          enrollStudentFeedback.style.color = "#34d399";
+        }
+        enrollStudentForm.reset();
+        await loadStudents();
+        setTimeout(() => {
+          if (enrollStudentFeedback) enrollStudentFeedback.textContent = "";
+          if (enrollStudentPanel) enrollStudentPanel.style.display = "none";
+        }, 1200);
       } catch (err) {
-        console.warn("Backend enroll API failed, adding locally:", err);
-        const localNew = {
-          id: `std_${Date.now()}`,
-          name: name,
-          email: email,
-          course_id: courseId,
-          course_title: courseTitle,
-          enrolled_date: new Date().toISOString().split("T")[0],
-          progress: "0%",
-          doubts_asked: 0,
-          status: "Active"
-        };
-        studentsCache.unshift(localNew);
+        if (enrollStudentFeedback) {
+          enrollStudentFeedback.textContent = err.message || "Failed to save user.";
+          enrollStudentFeedback.style.color = "#fda4af";
+        }
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
       }
-
-      if (submitBtn) submitBtn.disabled = false;
-      if (enrollStudentFeedback) {
-        enrollStudentFeedback.textContent = "✓ Student successfully enrolled!";
-        enrollStudentFeedback.style.color = "#34d399";
-      }
-
-      enrollStudentForm.reset();
-      updateStudentKPIs();
-      renderStudentsTable();
-
-      setTimeout(() => {
-        if (enrollStudentFeedback) enrollStudentFeedback.textContent = "";
-        if (enrollStudentPanel) enrollStudentPanel.style.display = "none";
-      }, 1500);
     });
   }
 
@@ -1000,7 +1062,6 @@ document.addEventListener("DOMContentLoaded", () => {
     if (tabNavCourseName) tabNavCourseName.textContent = activeCourse.title;
     if (tabNavCourseDetail) tabNavCourseDetail.style.display = "inline-flex";
     if (cdBreadcrumbTitle) cdBreadcrumbTitle.textContent = activeCourse.title;
-    if (studioBackCourseName) studioBackCourseName.textContent = activeCourse.title;
 
     // Update course hero banner
     if (cdCourseTitle) cdCourseTitle.textContent = activeCourse.title;
@@ -1074,7 +1135,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (kpiTotalLectures) kpiTotalLectures.textContent = allLessonsCache.length;
-    syncStudioLecturePicker();
   }
   window.loadAllLessons = loadAllLessons;
 
@@ -1149,8 +1209,8 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
           </div>
           <div class="lecture-card-v2-actions">
-            <button class="btn btn-primary btn-play-in-studio" data-id="${l.id}">
-              ▶ Watch Lecture
+            <button class="btn btn-sm btn-secondary btn-upload-lecture-notes" data-id="${l.id}" title="Attach PDF / notes to this lecture">
+              + Attach Note
             </button>
             <button class="btn btn-sm btn-danger-outline btn-delete-lecture" data-id="${l.id}" title="Delete Lecture">
               🗑️
@@ -1184,48 +1244,10 @@ document.addEventListener("DOMContentLoaded", () => {
         ` : ''}
       `;
 
-      // Event Listeners on this Lecture Card
-      card.querySelector(".btn-play-in-studio").addEventListener("click", () => {
-        playLessonInStudio(l.id);
-      });
-
       const btnUploadNotes = card.querySelector(".btn-upload-lecture-notes");
       if (btnUploadNotes) {
         btnUploadNotes.addEventListener("click", () => {
           openUploadMaterialModal(courseId, l.id, l.title, "notes");
-        });
-      }
-
-      const btnUploadAssign = card.querySelector(".btn-upload-lecture-assignment");
-      if (btnUploadAssign) {
-        btnUploadAssign.addEventListener("click", () => {
-          openUploadMaterialModal(courseId, l.id, l.title, "assignment");
-        });
-      }
-
-      const aiAssignBtn = card.querySelector(".btn-lecture-ai-assignment");
-      if (aiAssignBtn) {
-        aiAssignBtn.addEventListener("click", () => {
-          window.currentCourseId = courseId;
-          currentCourseId = courseId;
-          window.currentLessonId = l.id;
-          currentLessonId = l.id;
-          if (typeof window.openAssignmentModalForLecture === "function") {
-            window.openAssignmentModalForLecture(l.id);
-          }
-        });
-      }
-
-      const mcqBtn = card.querySelector(".btn-lecture-mcqs");
-      if (mcqBtn) {
-        mcqBtn.addEventListener("click", () => {
-          window.currentCourseId = courseId;
-          currentCourseId = courseId;
-          window.currentLessonId = l.id;
-          currentLessonId = l.id;
-          if (typeof window.openMcqModalForLecture === "function") {
-            window.openMcqModalForLecture(l.id);
-          }
         });
       }
 
@@ -1398,10 +1420,6 @@ document.addEventListener("DOMContentLoaded", () => {
     if (cdEnrolledCountBadge) cdEnrolledCountBadge.textContent = `${totalCourseStudents} Students`;
     if (cdKpiEnrolled) cdKpiEnrolled.textContent = totalCourseStudents;
 
-    // Course Doubts Sum
-    const totalDoubts = enrolledStudents.reduce((acc, s) => acc + (parseInt(s.doubts_asked) || 0), 0);
-    if (cdKpiDoubts) cdKpiDoubts.textContent = totalDoubts;
-
     // Average Progress Calculation
     let avgProg = 0;
     let completedCount = 0;
@@ -1413,7 +1431,9 @@ document.addEventListener("DOMContentLoaded", () => {
       }, 0);
       avgProg = Math.round(sumProg / totalCourseStudents);
     }
+    const inProgressCount = Math.max(0, totalCourseStudents - completedCount);
     if (cdKpiAvgProgress) cdKpiAvgProgress.textContent = `${avgProg}%`;
+    if (cdKpiActive) cdKpiActive.textContent = inProgressCount;
     if (cdKpiCompleted) cdKpiCompleted.textContent = completedCount;
 
     renderCourseStudentsTable(enrolledStudents);
@@ -1426,7 +1446,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!students || students.length === 0) {
       cdStudentsTableBody.innerHTML = `
         <tr>
-          <td colspan="6" style="text-align: center; padding: 40px; color: var(--text-muted);">
+          <td colspan="5" style="text-align: center; padding: 40px; color: var(--text-muted);">
             <div style="font-size: 2rem; margin-bottom: 8px;">👥</div>
             <div style="font-size: 0.95rem; font-weight: 600; color: #fff;">No Students Enrolled in this Course Yet</div>
             <div style="font-size: 0.8rem; margin-top: 4px;">Click "+ Enroll Student to this Course" above to add students.</div>
@@ -1455,7 +1475,7 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
           </td>
           <td style="color: var(--text-muted); font-size: 0.82rem; white-space: nowrap;">
-            ${escapeHtml(std.enrolled_date || '2026-10-18')}
+            ${escapeHtml(std.enrolled_date || '—')}
           </td>
           <td>
             <div class="student-progress-wrap" style="min-width: 140px;">
@@ -1467,11 +1487,6 @@ document.addEventListener("DOMContentLoaded", () => {
                 <div class="progress-fill" style="width: ${progressNum}%;"></div>
               </div>
             </div>
-          </td>
-          <td>
-            <span class="student-doubts-pill">
-              🤖 ${std.doubts_asked || 0} doubts
-            </span>
           </td>
           <td>
             <span class="student-status-pill ${progressNum >= 100 || std.status === 'Completed' ? '' : 'active'}" style="${progressNum >= 100 ? 'background: rgba(16, 185, 129, 0.2); color: #6ee7b7;' : ''}">
@@ -2219,567 +2234,55 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  // Legacy Lecture Studio / AI Chat code removed for clean streaming-only admin
+
   // ==========================================
-  // 6. INTERACTIVE STUDIO & VIDEO PLAYER
+  // 6. SYSTEM INFRASTRUCTURE STATUS MODAL
   // ==========================================
-  function playLessonInStudio(lessonId) {
-    currentLessonId = lessonId;
-    window.currentLessonId = lessonId;
-    switchView("lecture-studio");
-    loadLesson(lessonId);
-  }
-
-  function syncStudioLecturePicker() {
-    if (!studioLectureSelect) return;
-    studioLectureSelect.innerHTML = "";
-
-    allLessonsCache.forEach(l => {
-      const opt = document.createElement("option");
-      opt.value = l.id;
-      opt.textContent = l.title;
-      studioLectureSelect.appendChild(opt);
-    });
-
-    if (currentLessonId && allLessonsCache.find(l => l.id === currentLessonId)) {
-      studioLectureSelect.value = currentLessonId;
-    } else if (allLessonsCache.length > 0) {
-      studioLectureSelect.value = allLessonsCache[0].id;
-    }
-  }
-
-  if (studioLectureSelect) {
-    studioLectureSelect.addEventListener("change", (e) => {
-      loadLesson(e.target.value);
-    });
-  }
-
-  function formatTime(seconds) {
-    if (isNaN(seconds) || seconds < 0) return "00:00";
-    const hrs = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
-    if (hrs > 0) {
-      return `${hrs.toString().padStart(2, "0")}:${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-    }
-    return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-  }
-
-  function parseTimestamp(tsStr) {
-    const clean = tsStr.replace(/[\[\]]/g, "").trim();
-    const parts = clean.split(":").map(p => parseInt(p, 10));
-    if (parts.length === 3) {
-      return (parts[0] * 3600) + (parts[1] * 60) + parts[2];
-    } else if (parts.length === 2) {
-      return (parts[0] * 60) + parts[1];
-    }
-    return 0;
-  }
-
-  function togglePlayPause() {
-    if (!video) return;
-    if (video.paused || video.ended) {
-      video.play().then(() => {
-        isVideoPlaying = true;
-        if (videoOverlay) videoOverlay.classList.add("hidden");
-        if (iconPlay) iconPlay.style.display = "none";
-        if (iconPause) iconPause.style.display = "block";
-      }).catch(err => {
-        console.warn("Video play error:", err);
-      });
-    } else {
-      video.pause();
-      isVideoPlaying = false;
-      if (videoOverlay) videoOverlay.classList.remove("hidden");
-      if (iconPlay) iconPlay.style.display = "block";
-      if (iconPause) iconPause.style.display = "none";
-    }
-  }
-
-  if (btnOverlayPlay) btnOverlayPlay.addEventListener("click", togglePlayPause);
-  if (videoOverlay) videoOverlay.addEventListener("click", togglePlayPause);
-  if (ctrlPlayPause) ctrlPlayPause.addEventListener("click", togglePlayPause);
-
-  if (video) {
-    video.addEventListener("timeupdate", () => {
-      const cur = video.currentTime;
-      if (timeCurrent) timeCurrent.textContent = formatTime(cur);
-      if (seekBar) seekBar.value = cur;
-      updateActiveConceptAndUtterance(cur);
-    });
-
-    video.addEventListener("loadedmetadata", () => {
-      if (seekBar) seekBar.max = video.duration;
-      if (timeDuration) timeDuration.textContent = formatTime(video.duration);
-    });
-
-    video.addEventListener("ended", () => {
-      isVideoPlaying = false;
-      if (videoOverlay) videoOverlay.classList.remove("hidden");
-      if (iconPlay) iconPlay.style.display = "block";
-      if (iconPause) iconPause.style.display = "none";
-    });
-  }
-
-  if (seekBar) {
-    seekBar.addEventListener("input", () => {
-      video.currentTime = seekBar.value;
-      if (timeCurrent) timeCurrent.textContent = formatTime(seekBar.value);
-    });
-  }
-
-  if (playbackSpeed) {
-    playbackSpeed.addEventListener("change", () => {
-      video.playbackRate = parseFloat(playbackSpeed.value);
-    });
-  }
-
-  function seekVideoTo(seconds) {
-    switchView("lecture-studio");
-    if (driveIframe && driveIframe.style.display !== "none") {
-      const fid = driveIframe.dataset.fileId;
-      if (fid) {
-        driveIframe.src = `https://drive.google.com/file/d/${fid}/preview#t=${Math.floor(seconds)}`;
-      }
-    } else if (video) {
-      video.currentTime = seconds;
-      video.play().then(() => {
-        isVideoPlaying = true;
-        if (videoOverlay) videoOverlay.classList.add("hidden");
-        if (iconPlay) iconPlay.style.display = "none";
-        if (iconPause) iconPause.style.display = "block";
-      }).catch(e => console.warn(e));
-    }
-  }
-
-  function updateActiveConceptAndUtterance(currentTime) {
-    if (currentChunks && currentChunks.length > 0) {
-      const activeChunk = currentChunks.find(c => currentTime >= c.start_seconds && currentTime <= c.end_seconds);
-      if (activeChunk && currentConceptName) {
-        currentConceptName.textContent = `${activeChunk.timestamp_label} - ${activeChunk.topic_name}`;
-      }
-    }
-
-    if (!utterancesContainer) return;
-    const allUtts = utterancesContainer.querySelectorAll(".utterance-item");
-    allUtts.forEach(el => {
-      const start = parseFloat(el.dataset.start);
-      const end = parseFloat(el.dataset.end);
-      if (currentTime >= start && currentTime <= end) {
-        if (!el.classList.contains("active")) {
-          el.classList.add("active");
-          el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        }
-      } else {
-        el.classList.remove("active");
-      }
-    });
-  }
-
-  // Studio Subtabs
-  studioSubtabBtns.forEach(btn => {
-    btn.addEventListener("click", () => {
-      studioSubtabBtns.forEach(b => b.classList.remove("active"));
-      studioSubtabContents.forEach(c => c.classList.remove("active"));
-      btn.classList.add("active");
-      const target = document.getElementById(`subtab-${btn.dataset.subtab}`);
-      if (target) target.classList.add("active");
-    });
-  });
-
-  // Load Lecture Data into Studio
-  async function loadLesson(lessonId) {
-    if (!lessonId) return;
-    currentLessonId = lessonId;
-    window.currentLessonId = lessonId;
-
+  async function loadInfrastructureStatus() {
+    const hlsEl = document.getElementById("infra-hls-status");
+    const r2El = document.getElementById("infra-r2-status");
+    const supaEl = document.getElementById("infra-supa-status");
+    const driveEl = document.getElementById("infra-drive-status");
+    const folderInput = document.getElementById("set-drive-folder");
     try {
-      const res = await fetch(`/api/lessons/${lessonId}`);
-      if (!res.ok) return;
-      const lesson = await res.json();
-
-      if (lectureTitle) lectureTitle.textContent = lesson.title;
-      currentUtterances = lesson.utterances || [];
-      currentChunks = lesson.chunks || [];
-
-      if (uttCount) uttCount.textContent = currentUtterances.length;
-      if (chunkCount) chunkCount.textContent = currentChunks.length;
-
-      // Video Source handling: High-performance direct streaming via Backend & Google Drive API
-      // Bypasses slow Google Drive web preview transcoding queue and supports native 206 byte ranges
-      const vUrl = lesson.video_url || "";
-      const streamEndpoint = `${API_BASE}/api/lessons/${lesson.id}/stream`;
-
-      if (driveIframe) driveIframe.style.display = "none";
-      if (video) {
-        video.style.display = "block";
-        if (videoOverlay) videoOverlay.style.display = "flex";
-
-        // Fallback: If native player hits format or CORS issues, gracefully fall back to Drive preview
-        video.onerror = () => {
-          console.warn("[Stream Notice] Native stream error event. Attempting Google Drive preview fallback...");
-          const match = vUrl.match(/\/d\/([a-zA-Z0-9_-]+)/);
-          const fileId = match ? match[1] : null;
-          if (fileId && driveIframe) {
-            video.style.display = "none";
-            if (videoOverlay) videoOverlay.style.display = "none";
-            driveIframe.dataset.fileId = fileId;
-            driveIframe.src = `https://drive.google.com/file/d/${fileId}/preview`;
-            driveIframe.style.display = "block";
-          }
-        };
-
-        // Stream from backend endpoint (supports 3-min, 11-min, and 3-hour long production videos)
-        video.src = streamEndpoint;
-        video.load();
+      const res = await fetch("/api/status");
+      if (!res.ok) throw new Error("Failed");
+      const st = await res.json();
+      if (hlsEl) {
+        hlsEl.textContent = st.hls_ffmpeg_available ? "Online (FFmpeg Ready)" : "Unavailable";
+        hlsEl.style.color = st.hls_ffmpeg_available ? "#34d399" : "#fda4af";
       }
-
-      // Reset AI Chat to fresh separate session for this lecture
-      resetChatSession(lesson.title);
-
-      updateQuickChips(lesson.id);
-      renderUtterances(currentUtterances);
-      renderChunks(currentChunks);
-      renderStudioMaterials(lesson.id, lesson.title);
-
-      if (video) {
-        video.currentTime = 0;
-        if (seekBar) seekBar.value = 0;
-        if (timeCurrent) timeCurrent.textContent = "00:00";
+      if (r2El) {
+        r2El.textContent = st.r2_configured ? "Connected" : "Disabled";
+        r2El.style.color = st.r2_configured ? "#34d399" : "#fcd34d";
       }
-    } catch (err) {
-      console.error("Failed to load lesson:", err);
-    }
-  }
-
-  function renderUtterances(utterances) {
-    if (!utterancesContainer) return;
-    utterancesContainer.innerHTML = "";
-
-    if (!utterances || utterances.length === 0) {
-      utterancesContainer.innerHTML = `<div class="empty-state">No spoken utterances found.</div>`;
-      return;
-    }
-
-    utterances.forEach((utt, idx) => {
-      const isTeacher = (utt.speaker_label || "").toLowerCase().includes("teacher");
-      const item = document.createElement("div");
-      item.className = `utterance-item ${isTeacher ? "teacher" : "student"}`;
-      item.id = `utt-${idx}`;
-      item.dataset.start = utt.start_seconds;
-      item.dataset.end = utt.end_seconds;
-
-      item.innerHTML = `
-        <span class="utt-badge">${utt.speaker_label}</span>
-        <div class="utt-body">
-          <div class="utt-top">
-            <span class="utt-speaker">${utt.speaker_label}</span>
-            <span class="utt-time">${utt.timestamp_label}</span>
-          </div>
-          <p class="utt-text">${escapeHtml(utt.text)}</p>
-        </div>
-      `;
-
-      item.addEventListener("click", () => {
-        seekVideoTo(utt.start_seconds);
-      });
-
-      utterancesContainer.appendChild(item);
-    });
-  }
-
-  function renderChunks(chunks) {
-    if (!chunksContainer) return;
-    chunksContainer.innerHTML = "";
-
-    if (!chunks || chunks.length === 0) {
-      chunksContainer.innerHTML = `<div class="empty-state">No semantic chunks indexed for this lecture.</div>`;
-      return;
-    }
-
-    chunks.forEach(c => {
-      const item = document.createElement("div");
-      item.className = "chunk-card";
-      item.innerHTML = `
-        <div class="chunk-header">
-          <span class="chunk-topic">${escapeHtml(c.topic_name || "Concept Chunk")}</span>
-          <button class="ts-badge" data-time="${(c.timestamp_label || '00:00').split(' - ')[0]}">${c.timestamp_label || '00:00'}</button>
-        </div>
-        <p class="chunk-text">${escapeHtml(c.cleaned_text || c.chunk_text)}</p>
-        <div class="chunk-tags">
-          ${(c.key_concepts || []).map(k => `<span class="chunk-tag">${escapeHtml(k)}</span>`).join("")}
-        </div>
-      `;
-
-      const badge = item.querySelector(".ts-badge");
-      if (badge) {
-        badge.addEventListener("click", () => {
-          seekVideoTo(c.start_seconds);
-        });
+      if (supaEl) {
+        supaEl.textContent = st.supabase_configured ? "Connected" : "Local Mode";
+        supaEl.style.color = st.supabase_configured ? "#34d399" : "#fcd34d";
       }
-
-      chunksContainer.appendChild(item);
-    });
-  }
-
-  function renderStudioMaterials(lessonId, lessonTitleText) {
-    if (!studioMaterialsList) return;
-    studioMaterialsList.innerHTML = "";
-
-    const attached = courseResourcesCache.filter(r => {
-      const desc = r.description || "";
-      const title = r.title || "";
-      return desc.includes(lessonId) || desc.includes(lessonTitleText) || title.includes(lessonTitleText);
-    });
-
-    if (attached.length === 0) {
-      studioMaterialsList.innerHTML = `
-        <div class="empty-state" style="padding: 24px; text-align: center;">
-          <p style="color: var(--text-dim); margin-bottom: 12px;">No notes or assignments attached to this lecture yet.</p>
-        </div>
-      `;
-    } else {
-      attached.forEach(m => {
-        const item = document.createElement("div");
-        item.className = "studio-mat-item";
-        item.style.cssText = "display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: rgba(255,255,255,0.04); border: 1px solid var(--border-color); border-radius: var(--radius-md); margin-bottom: 8px;";
-        const isHw = (m.file_type || "").includes("assignment");
-        const icon = isHw ? "📝" : "📘";
-
-        item.innerHTML = `
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <span style="font-size: 1.2rem;">${icon}</span>
-            <div>
-              <div style="font-size: 0.86rem; font-weight: 600; color: #fff;">${escapeHtml(m.title)}</div>
-              <div style="font-size: 0.72rem; color: var(--text-dim);">${m.file_size || "Doc"} &bull; Supabase Storage</div>
-            </div>
-          </div>
-          <a href="${m.download_url}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary" style="font-size: 0.78rem;">
-            Download
-          </a>
-        `;
-        studioMaterialsList.appendChild(item);
+      if (driveEl) {
+        driveEl.textContent = st.google_drive_configured ? "Connected" : "Not Configured";
+        driveEl.style.color = st.google_drive_configured ? "#34d399" : "#fda4af";
+      }
+      if (folderInput && st.google_drive_folder_id) {
+        folderInput.value = st.google_drive_folder_id;
+      }
+    } catch {
+      [hlsEl, r2El, supaEl, driveEl].forEach(el => {
+        if (el) {
+          el.textContent = "Check Failed";
+          el.style.color = "#fda4af";
+        }
       });
     }
-
-    if (btnStudioAddMaterial) {
-      btnStudioAddMaterial.onclick = () => {
-        openUploadMaterialModal(currentCourseId, lessonId, lessonTitleText, "notes");
-      };
-    }
   }
 
-  function updateQuickChips(lessonId) {
-    if (!chipsScroll) return;
-    chipsScroll.innerHTML = "";
-
-    let chips = [];
-    if (lessonId === "masterclass_os_3hours") {
-      chips = [
-        { label: "PCB & Context Switching (Hr 1)", query: "What is a Process Control Block (PCB) and what exact hardware state is saved during a context switch?" },
-        { label: "Round Robin Trade-offs (Hr 2)", query: "Explain Round Robin scheduling. What mathematical trade-off exists when setting the time quantum too large vs too small?" },
-        { label: "80% Rule of Thumb (Hr 2)", query: "What is the 80% rule of thumb for CPU bursts and how does it balance waiting time with context switch overhead?" },
-        { label: "Banker's Algorithm & Deadlocks (Hr 3)", query: "How does the Banker's Algorithm prevent deadlocks, and what are the 4 Coffman conditions explained by the professor?" },
-        { label: "TLB Virtual Memory (Hr 3)", query: "How does Translation Lookaside Buffer (TLB) paging reduce memory access overhead in virtual memory systems?" }
-      ];
-    } else {
-      chips = [
-        { label: "Round Robin & Time Quantum", query: "Explain Round Robin scheduling with time quantum." },
-        { label: "Preemptive vs Non-Preemptive", query: "What is the difference between preemptive and non-preemptive scheduling?" },
-        { label: "Time Quantum Limits", query: "What happens if time quantum is too large or too small?" },
-        { label: "80% Rule of Thumb", query: "What is the 80% rule of thumb for time quantum?" }
-      ];
-    }
-
-    chips.forEach(c => {
-      const btn = document.createElement("button");
-      btn.className = "chip";
-      btn.textContent = c.label;
-      btn.addEventListener("click", () => submitChatQuery(c.query));
-      chipsScroll.appendChild(btn);
-    });
-  }
-
-  // ==========================================
-  // 7. AI DOUBT MENTOR (Per-Student Isolated Session with Anti-Hallucination Grounding)
-  // ==========================================
-  let currentChatSessionId = `session_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-
-  function resetChatSession(lessonTitle = "this lecture") {
-    const oldSession = currentChatSessionId;
-    currentChatSessionId = `session_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-    
-    if (chatMessages) {
-      chatMessages.innerHTML = `
-        <div class="message-wrapper ai">
-          <div class="msg-avatar">AI</div>
-          <div class="msg-content">
-            <div class="msg-bubble">
-              👋 <strong>Namaste! I'm your AI Professor for ${escapeHtml(lessonTitle)}.</strong><br>
-              I am grounded strictly in this video lecture's transcript. Ask me any conceptual doubt, and I will explain step-by-step with interactive video timestamps <code>[MM:SS]</code>.
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-
-  }
-
-  if (chatForm) {
-    chatForm.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const q = chatInput.value.trim();
-      if (!q) return;
-      chatInput.value = "";
-      submitChatQuery(q);
-    });
-  }
-
-  if (btnClearChat) {
-    btnClearChat.addEventListener("click", () => {
-      resetChatSession(lectureTitle ? lectureTitle.textContent : "this lecture");
-    });
-  }
-
-  async function submitChatQuery(_query) {
-    // AI RAG Chat disabled - streaming-only mode active.
-  }
-
-  function appendUserMessage(text) {
-    const wrap = document.createElement("div");
-    wrap.className = "message-wrapper user";
-    wrap.innerHTML = `
-      <div class="msg-avatar">ME</div>
-      <div class="msg-content">
-        <div class="msg-bubble">${escapeHtml(text)}</div>
-      </div>
-    `;
-    chatMessages.appendChild(wrap);
-    chatMessages.scrollTop = chatMessages.scrollHeight;
-  }
-
-  function appendAiMessage(rawText, evidence) {
-    const wrap = document.createElement("div");
-    wrap.className = "message-wrapper ai";
-
-    const avatar = document.createElement("div");
-    avatar.className = "msg-avatar";
-    avatar.textContent = "AI";
-
-    const content = document.createElement("div");
-    content.className = "msg-content";
-
-    const bubble = document.createElement("div");
-    bubble.className = "msg-bubble";
-    bubble.innerHTML = formatChatMarkdown(rawText);
-
-    bubble.querySelectorAll(".ts-badge").forEach(badge => {
-      badge.addEventListener("click", () => {
-        const targetSec = parseTimestamp(badge.dataset.time);
-        seekVideoTo(targetSec);
-      });
-    });
-
-    content.appendChild(bubble);
-
-    if (evidence && evidence.length > 0) {
-      const evidenceCard = document.createElement("div");
-      evidenceCard.className = "evidence-card";
-      evidenceCard.innerHTML = `
-        <div class="evidence-header">
-          <span>📚 Ground Truth Evidence (${evidence.length} Chunks in Supabase)</span>
-          <span class="evidence-toggle">▾</span>
-        </div>
-        <div class="evidence-list">
-          ${evidence.map(e => `
-            <div class="evidence-item">
-              <div style="display:flex; align-items:center; gap:6px;">
-                <button class="ts-badge" data-time="${e.timestamp_label.split(' - ')[0]}">${e.timestamp_label.split(' - ')[0]}</button>
-                <span>${escapeHtml(e.topic_name)}</span>
-              </div>
-              <span class="similarity-score">${Math.round(e.similarity_score * 100)}% match</span>
-            </div>
-          `).join("")}
-        </div>
-      `;
-
-      evidenceCard.querySelectorAll(".ts-badge").forEach(b => {
-        b.addEventListener("click", () => {
-          seekVideoTo(parseTimestamp(b.dataset.time));
-        });
-      });
-
-      const header = evidenceCard.querySelector(".evidence-header");
-      const list = evidenceCard.querySelector(".evidence-list");
-      header.addEventListener("click", () => {
-        const isHidden = list.style.display === "none";
-        list.style.display = isHidden ? "flex" : "none";
-        header.querySelector(".evidence-toggle").textContent = isHidden ? "▾" : "▸";
-      });
-
-      content.appendChild(evidenceCard);
-    }
-
-    wrap.appendChild(avatar);
-    wrap.appendChild(content);
-    chatMessages.appendChild(wrap);
-    chatMessages.scrollTop = chatMessages.scrollHeight;
-  }
-
-  function appendThinkingBubble() {
-    const id = `thinking-${Date.now()}`;
-    const wrap = document.createElement("div");
-    wrap.className = "message-wrapper ai";
-    wrap.id = id;
-    wrap.innerHTML = `
-      <div class="msg-avatar">AI</div>
-      <div class="msg-content">
-        <div class="msg-bubble" style="color: var(--accent-cyan); font-style: italic;">
-          🔍 Searching 768-dim Supabase vector embeddings & assembling lecture proof...
-        </div>
-      </div>
-    `;
-    chatMessages.appendChild(wrap);
-    chatMessages.scrollTop = chatMessages.scrollHeight;
-    return id;
-  }
-
-  function removeElement(id) {
-    const el = document.getElementById(id);
-    if (el) el.remove();
-  }
-
-  function formatChatMarkdown(text) {
-    let html = text.replace(/\[(\d{1,2}:\d{2}:\d{2}|\d{1,3}:\d{2})\]/g, (match, p1) => {
-      return `<button class="ts-badge" data-time="${p1}">[${p1}]</button>`;
-    });
-
-    html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-
-    html = html.split('\n\n').map(p => {
-      if (p.startsWith('###')) {
-        return `<h4 style="margin: 8px 0 4px; color: var(--accent-cyan);">${escapeHtml(p.replace('###', ''))}</h4>`;
-      }
-      if (p.startsWith('* ') || p.startsWith('- ')) {
-        const items = p.split('\n').map(li => `<li>${escapeHtml(li.replace(/^[\*\-]\s*/, ''))}</li>`).join('');
-        return `<ul>${items}</ul>`;
-      }
-      return `<p>${p.replace(/\n/g, '<br>')}</p>`;
-    }).join('');
-
-    return html;
-  }
-
-  function escapeHtml(str) {
-    if (!str) return "";
-    return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  }
-
-  // ==========================================
-  // 8. SETTINGS MODAL
-  // ==========================================
   if (btnSettings) {
-    btnSettings.addEventListener("click", () => { settingsModal.style.display = "flex"; });
+    btnSettings.addEventListener("click", () => {
+      if (settingsModal) settingsModal.style.display = "flex";
+      loadInfrastructureStatus();
+    });
   }
   if (btnCloseSettings) {
     btnCloseSettings.addEventListener("click", () => { settingsModal.style.display = "none"; });
@@ -2787,26 +2290,8 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnCancelSettings) {
     btnCancelSettings.addEventListener("click", () => { settingsModal.style.display = "none"; });
   }
-
-  if (settingsForm) {
-    settingsForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const payload = {};
-
-      try {
-        const res = await fetch("/api/update-config", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
-        });
-        if (res.ok) {
-          settingsModal.style.display = "none";
-          alert("Cloud settings updated successfully!");
-        }
-      } catch (err) {
-        alert("Failed to update settings.");
-      }
-    });
+  if (btnRefreshInfra) {
+    btnRefreshInfra.addEventListener("click", loadInfrastructureStatus);
   }
 
   // ==========================================
@@ -2862,6 +2347,9 @@ const SUPABASE_PUBLIC_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdX
 let supabaseClient = null;
 if (window.supabase && typeof window.supabase.createClient === "function") {
   supabaseClient = window.supabase.createClient(SUPABASE_PROJECT_URL, SUPABASE_PUBLIC_KEY);
+  supabaseClient.auth.onAuthStateChange((_event, session) => {
+    window.__adminAccessToken = session?.access_token || "";
+  });
 }
 
 // 1. Strict Gatekeeper Screen & Session Guard
@@ -2884,6 +2372,9 @@ async function checkStrictAdminAuth() {
 
   try {
     const { data: { session } } = await supabaseClient.auth.getSession();
+    if (session?.access_token) {
+      window.__adminAccessToken = session.access_token;
+    }
     const verifiedLocal = localStorage.getItem("climbup_admin_verified");
 
     const sessEmail = session?.user?.email?.toLowerCase().trim();
@@ -2894,6 +2385,9 @@ async function checkStrictAdminAuth() {
       if (overlay) overlay.style.display = "none";
       if (userBadge) userBadge.style.display = "inline-flex";
       if (logoutBtn) logoutBtn.style.display = "inline-flex";
+      if (typeof window.loadUsersDirectory === "function") {
+        window.loadUsersDirectory();
+      }
       return true;
     }
   } catch (err) {
