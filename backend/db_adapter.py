@@ -73,7 +73,7 @@ class DBAdapter:
             try:
                 with open(self.storage_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    if not data.get("lessons") and seed_file.exists():
+                    if not data.get("courses") and not data.get("lessons") and seed_file.exists():
                         try:
                             with open(seed_file, "r", encoding="utf-8") as sf:
                                 seed = json.load(sf)
@@ -214,13 +214,15 @@ class DBAdapter:
         description: str = "",
         instructor_name: str = "Course Instructor",
         thumbnail: str = "",
-        tagline: str = ""
+        tagline: str = "",
+        price: float = 0.0
     ) -> Dict[str, Any]:
         """Creates a new course in Supabase and local store."""
         import re
         slug = re.sub(r'[^a-zA-Z0-9]+', '-', title.lower()).strip('-')
         course_id = f"course-{slug[:25]}-{uuid.uuid4().hex[:4]}"
-        
+        clean_price = max(0.0, float(price or 0.0))
+
         course_payload = {
             "id": course_id,
             "slug": slug,
@@ -233,7 +235,8 @@ class DBAdapter:
             "instructor_name": instructor_name,
             "instructor_title": "Lead Instructor",
             "duration": "0 Hours",
-            "total_lessons": 0
+            "total_lessons": 0,
+            "price": clean_price
         }
 
         if self.supabase_url and self.supabase_key:
@@ -2834,4 +2837,386 @@ class DBAdapter:
                     return True
                     
         return False
+
+    def get_course(self, course_id: str) -> Optional[Dict[str, Any]]:
+        """Fetches a single course record from Supabase or local cache."""
+        for c in self.list_courses():
+            if c.get("id") == course_id:
+                return c
+        return None
+
+    def update_course(self, course_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Updates course fields such as price, title, tagline, description, level, or category."""
+        allowed_fields = {"price", "title", "tagline", "description", "category", "level", "instructor_name", "thumbnail"}
+        clean_updates: Dict[str, Any] = {}
+        for k, v in updates.items():
+            if k in allowed_fields and v is not None:
+                clean_updates[k] = max(0.0, float(v)) if k == "price" else v
+
+        if not clean_updates:
+            return self.get_course(course_id)
+
+        if self.supabase_url and self.supabase_key:
+            try:
+                headers = {**self._get_headers(), "Prefer": "return=representation"}
+                res = self.session.patch(
+                    f"{self.supabase_url}/rest/v1/courses?id=eq.{urllib.parse.quote(course_id)}",
+                    headers=headers,
+                    json=clean_updates,
+                    timeout=8,
+                )
+                if res.ok and res.json():
+                    updated = res.json()[0]
+                    store = self._read_local_store()
+                    store.setdefault("courses", {})[course_id] = updated
+                    self._write_local_store(store)
+                    return updated
+            except Exception as e:
+                print(f"[Supabase] update_course warning: {e}")
+
+        store = self._read_local_store()
+        if course_id in store.get("courses", {}):
+            store["courses"][course_id].update(clean_updates)
+            self._write_local_store(store)
+            return store["courses"][course_id]
+        return None
+
+    def get_upi_settings(self) -> Dict[str, str]:
+        """Returns configured Admin UPI ID and Payee Name from platform_settings -> local cache -> Config env."""
+        upi_id = Config.ADMIN_UPI_ID
+        upi_name = Config.ADMIN_UPI_NAME or "PractQ Education"
+
+        if self.supabase_url and self.supabase_key:
+            try:
+                res = self.session.get(
+                    f"{self.supabase_url}/rest/v1/platform_settings?key=eq.upi_config&select=value&limit=1",
+                    headers=self._get_headers(),
+                    timeout=5,
+                )
+                if res.ok and res.json():
+                    val = res.json()[0].get("value") or {}
+                    if val.get("upi_id"):
+                        upi_id = str(val["upi_id"]).strip()
+                    if val.get("upi_name"):
+                        upi_name = str(val["upi_name"]).strip()
+                    return {"upi_id": upi_id, "upi_name": upi_name}
+            except Exception:
+                pass
+
+        store = self._read_local_store()
+        local_upi = store.get("upi_config") or {}
+        if local_upi.get("upi_id"):
+            upi_id = str(local_upi["upi_id"]).strip()
+        if local_upi.get("upi_name"):
+            upi_name = str(local_upi["upi_name"]).strip()
+        return {"upi_id": upi_id, "upi_name": upi_name}
+
+    def save_upi_settings(self, upi_id: str, upi_name: str = "PractQ Education") -> Dict[str, str]:
+        """Persists Admin UPI receiver config in Supabase platform_settings and local cache."""
+        clean_id = upi_id.strip()
+        clean_name = (upi_name or "PractQ Education").strip()
+        payload_val = {"upi_id": clean_id, "upi_name": clean_name}
+
+        if self.supabase_url and self.supabase_key:
+            try:
+                headers = {**self._get_headers(), "Prefer": "resolution=merge-duplicates"}
+                self.session.post(
+                    f"{self.supabase_url}/rest/v1/platform_settings",
+                    headers=headers,
+                    json={
+                        "key": "upi_config",
+                        "value": payload_val,
+                        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    },
+                    timeout=6,
+                )
+            except Exception as e:
+                print(f"[Supabase] save_upi_settings notice: {e}")
+
+        store = self._read_local_store()
+        store["upi_config"] = payload_val
+        self._write_local_store(store)
+        return payload_val
+
+    def _get_course_enrollment_id(self, user_id: str, course_id: str) -> Optional[str]:
+        if self.supabase_url and self.supabase_key:
+            try:
+                res = self.session.get(
+                    f"{self.supabase_url}/rest/v1/course_enrollments?user_id=eq.{urllib.parse.quote(user_id)}&course_id=eq.{urllib.parse.quote(course_id)}&select=id&limit=1",
+                    headers=self._get_headers(),
+                    timeout=5,
+                )
+                if res.ok and res.json():
+                    return str(res.json()[0]["id"])
+            except Exception:
+                pass
+        return None
+
+    def create_payment_request(
+        self,
+        user_id: str,
+        email: str,
+        student_name: str,
+        course_id: str,
+        utr_number: str,
+    ) -> Dict[str, Any]:
+        """Validates unique UTR and creates a pending UPI payment verification request."""
+        import re
+        clean_utr = re.sub(r"\s+", "", utr_number or "").upper()
+        if not re.match(r"^[A-Z0-9]{8,30}$", clean_utr):
+            raise ValueError("Please enter a valid 8-30 character UPI UTR / Reference number.")
+
+        course = self.get_course(course_id)
+        if not course:
+            raise LookupError("Course not found.")
+
+        price = float(course.get("price") or 0.0)
+        if price <= 0:
+            raise ValueError("This course is free — no payment verification required.")
+
+        if self._get_course_enrollment_id(user_id, course_id) or self.is_student_enrolled(course_id, email=email, user_id=user_id):
+            raise ValueError("You are already enrolled in this course.")
+
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        req_id = f"pay_{uuid.uuid4().hex[:12]}"
+        record = {
+            "id": req_id,
+            "user_id": user_id,
+            "email": email.strip().lower(),
+            "student_name": (student_name or "Student").strip(),
+            "course_id": course_id,
+            "course_title": course.get("title") or course_id,
+            "amount": price,
+            "utr_number": clean_utr,
+            "status": "pending",
+            "rejection_reason": "",
+            "reviewed_by": "",
+            "reviewed_at": None,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        }
+
+        if self.supabase_url and self.supabase_key:
+            try:
+                headers = self._get_headers()
+                utr_check = self.session.get(
+                    f"{self.supabase_url}/rest/v1/payment_requests?utr_number=eq.{urllib.parse.quote(clean_utr)}&select=id,status&limit=1",
+                    headers=headers,
+                    timeout=5,
+                )
+                if utr_check.ok and utr_check.json():
+                    raise ValueError("This UTR / Reference number has already been submitted. Duplicate UTRs are not allowed.")
+
+                active_check = self.session.get(
+                    f"{self.supabase_url}/rest/v1/payment_requests?user_id=eq.{urllib.parse.quote(user_id)}&course_id=eq.{urllib.parse.quote(course_id)}&status=in.(pending,approved)&select=id,status,utr_number&limit=1",
+                    headers=headers,
+                    timeout=5,
+                )
+                if active_check.ok and active_check.json():
+                    existing = active_check.json()[0]
+                    if existing.get("status") == "approved":
+                        raise ValueError("Your payment for this course is already approved.")
+                    raise ValueError(f"Payment verification is already pending (UTR: {existing.get('utr_number')}).")
+
+                res = self.session.post(
+                    f"{self.supabase_url}/rest/v1/payment_requests",
+                    headers={**headers, "Prefer": "return=representation"},
+                    json=record,
+                    timeout=8,
+                )
+                if res.ok and res.json():
+                    created = res.json()[0]
+                    store = self._read_local_store()
+                    store.setdefault("payment_requests", {})[created["id"]] = created
+                    self._write_local_store(store)
+                    return created
+                elif res.status_code == 409:
+                    raise ValueError("Duplicate UTR or pending request already exists.")
+            except ValueError:
+                raise
+            except Exception as e:
+                print(f"[Supabase] create_payment_request notice: {e}")
+
+        with self._store_lock:
+            store = self._read_local_store()
+            reqs = store.setdefault("payment_requests", {})
+            for existing in reqs.values():
+                if existing.get("utr_number") == clean_utr:
+                    raise ValueError("This UTR / Reference number has already been submitted.")
+                if existing.get("user_id") == user_id and existing.get("course_id") == course_id and existing.get("status") in ("pending", "approved"):
+                    raise ValueError("Payment verification is already pending or approved for this course.")
+            reqs[req_id] = record
+            self._write_local_store(store)
+        return record
+
+    def get_user_payment_status(self, user_id: str, course_id: str, email: str = "") -> Dict[str, Any]:
+        """Returns enrollment flag and latest payment request status for a student/course pair."""
+        is_enrolled = bool(self._get_course_enrollment_id(user_id, course_id)) or self.is_student_enrolled(course_id, email=email, user_id=user_id)
+        latest_req: Optional[Dict[str, Any]] = None
+
+        if self.supabase_url and self.supabase_key:
+            try:
+                res = self.session.get(
+                    f"{self.supabase_url}/rest/v1/payment_requests?user_id=eq.{urllib.parse.quote(user_id)}&course_id=eq.{urllib.parse.quote(course_id)}&order=created_at.desc&limit=1",
+                    headers=self._get_headers(),
+                    timeout=5,
+                )
+                if res.ok and res.json():
+                    latest_req = res.json()[0]
+            except Exception:
+                pass
+
+        if latest_req is None:
+            store = self._read_local_store()
+            matches = [
+                r for r in store.get("payment_requests", {}).values()
+                if r.get("user_id") == user_id and r.get("course_id") == course_id
+            ]
+            if matches:
+                matches.sort(key=lambda x: x.get("created_at") or "", reverse=True)
+                latest_req = matches[0]
+
+        return {
+            "is_enrolled": is_enrolled,
+            "payment_status": "approved" if is_enrolled else (latest_req.get("status") if latest_req else "none"),
+            "request": latest_req,
+        }
+
+    def list_payment_requests(self, status_filter: Optional[str] = None) -> Dict[str, Any]:
+        """Lists all UPI payment requests for Admin dashboard with summary counts."""
+        all_reqs: List[Dict[str, Any]] = []
+        used_supabase = False
+
+        if self.supabase_url and self.supabase_key:
+            try:
+                res = self.session.get(
+                    f"{self.supabase_url}/rest/v1/payment_requests?select=*&order=created_at.desc",
+                    headers=self._get_headers(),
+                    timeout=8,
+                )
+                if res.ok:
+                    all_reqs = res.json() if isinstance(res.json(), list) else []
+                    used_supabase = True
+            except Exception as e:
+                print(f"[Supabase] list_payment_requests notice: {e}")
+
+        if not used_supabase:
+            store = self._read_local_store()
+            all_reqs = list(store.get("payment_requests", {}).values())
+            all_reqs.sort(key=lambda x: x.get("created_at") or "", reverse=True)
+
+        pending_count = sum(1 for r in all_reqs if r.get("status") == "pending")
+        approved_count = sum(1 for r in all_reqs if r.get("status") == "approved")
+        rejected_count = sum(1 for r in all_reqs if r.get("status") == "rejected")
+        total_revenue = sum(float(r.get("amount") or 0.0) for r in all_reqs if r.get("status") == "approved")
+
+        filtered = all_reqs
+        if status_filter and status_filter in ("pending", "approved", "rejected"):
+            filtered = [r for r in all_reqs if r.get("status") == status_filter]
+
+        return {
+            "requests": filtered,
+            "summary": {
+                "pending_count": pending_count,
+                "approved_count": approved_count,
+                "rejected_count": rejected_count,
+                "total_count": len(all_reqs),
+                "total_revenue": total_revenue,
+            },
+        }
+
+    def approve_payment_request(self, request_id: str, reviewer: str = "admin") -> Dict[str, Any]:
+        """1-Click Admin Approve: marks request approved and enrolls the student atomically."""
+        target: Optional[Dict[str, Any]] = None
+        if self.supabase_url and self.supabase_key:
+            try:
+                r = self.session.get(
+                    f"{self.supabase_url}/rest/v1/payment_requests?id=eq.{urllib.parse.quote(request_id)}&limit=1",
+                    headers=self._get_headers(),
+                    timeout=6,
+                )
+                if r.ok and r.json():
+                    target = r.json()[0]
+            except Exception:
+                pass
+
+        if target is None:
+            store = self._read_local_store()
+            target = store.get("payment_requests", {}).get(request_id)
+
+        if not target:
+            raise LookupError("Payment request not found.")
+
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        updates = {
+            "status": "approved",
+            "rejection_reason": "",
+            "reviewed_by": reviewer,
+            "reviewed_at": now_iso,
+            "updated_at": now_iso,
+        }
+
+        if self.supabase_url and self.supabase_key:
+            try:
+                self.session.patch(
+                    f"{self.supabase_url}/rest/v1/payment_requests?id=eq.{urllib.parse.quote(request_id)}",
+                    headers=self._get_headers(),
+                    json=updates,
+                    timeout=8,
+                )
+            except Exception as e:
+                print(f"[Supabase] approve_payment_request patch notice: {e}")
+
+        with self._store_lock:
+            store = self._read_local_store()
+            if request_id in store.get("payment_requests", {}):
+                store["payment_requests"][request_id].update(updates)
+                self._write_local_store(store)
+
+        target.update(updates)
+
+        enrolled_user = self.create_or_enroll_user(
+            name=target.get("student_name") or "Student",
+            email=target.get("email") or "",
+            course_id=target.get("course_id") or "",
+            role="student",
+        )
+        return {"request": target, "enrolled_user": enrolled_user}
+
+    def reject_payment_request(self, request_id: str, reason: str = "", reviewer: str = "admin") -> Dict[str, Any]:
+        """Rejects a payment request with an optional explanation so the student can retry with valid UTR."""
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        updates = {
+            "status": "rejected",
+            "rejection_reason": (reason or "UTR could not be verified. Please check and resubmit.").strip(),
+            "reviewed_by": reviewer,
+            "reviewed_at": now_iso,
+            "updated_at": now_iso,
+        }
+
+        updated_row: Optional[Dict[str, Any]] = None
+        if self.supabase_url and self.supabase_key:
+            try:
+                res = self.session.patch(
+                    f"{self.supabase_url}/rest/v1/payment_requests?id=eq.{urllib.parse.quote(request_id)}",
+                    headers={**self._get_headers(), "Prefer": "return=representation"},
+                    json=updates,
+                    timeout=8,
+                )
+                if res.ok and res.json():
+                    updated_row = res.json()[0]
+            except Exception as e:
+                print(f"[Supabase] reject_payment_request notice: {e}")
+
+        with self._store_lock:
+            store = self._read_local_store()
+            if request_id in store.get("payment_requests", {}):
+                store["payment_requests"][request_id].update(updates)
+                if updated_row is None:
+                    updated_row = store["payment_requests"][request_id]
+                self._write_local_store(store)
+
+        if not updated_row:
+            raise LookupError("Payment request not found.")
+        return updated_row
 

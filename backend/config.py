@@ -53,6 +53,8 @@ class Config:
     CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
     MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "2500"))
     MAX_RESOURCE_SIZE_MB = int(os.getenv("MAX_RESOURCE_SIZE_MB", "100"))
+    ADMIN_UPI_ID = os.getenv("ADMIN_UPI_ID", "").strip()
+    ADMIN_UPI_NAME = os.getenv("ADMIN_UPI_NAME", "PractQ Education").strip()
 
     # pracTQ Mentor Studio Email Notification Config
     SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")
@@ -122,6 +124,8 @@ def reload_config(force: bool = False):
     Config.CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
     Config.MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "2500"))
     Config.MAX_RESOURCE_SIZE_MB = int(os.getenv("MAX_RESOURCE_SIZE_MB", "100"))
+    Config.ADMIN_UPI_ID = os.getenv("ADMIN_UPI_ID", "").strip()
+    Config.ADMIN_UPI_NAME = os.getenv("ADMIN_UPI_NAME", "PractQ Education").strip()
     
     # pracTQ Mentor Studio Email Notification Config
     Config.SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")

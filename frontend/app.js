@@ -76,12 +76,23 @@ document.addEventListener("DOMContentLoaded", () => {
   const studentsTableBody = document.getElementById("students-table-body");
   const kpiTotalUsers = document.getElementById("kpi-total-users");
   const kpiTotalStudents = document.getElementById("kpi-total-students");
+  const kpiPendingPayments = document.getElementById("kpi-pending-payments");
   const kpiActiveEnrolledCourses = document.getElementById("kpi-active-enrolled-courses");
+  const kpiUpiRevenue = document.getElementById("kpi-upi-revenue");
   const kpiAvgProgress = document.getElementById("kpi-avg-progress");
+  const paymentsPendingBadge = document.getElementById("payments-pending-badge");
+  const paymentsTableBody = document.getElementById("payments-table-body");
+  const paymentFilterPills = document.querySelectorAll("#payment-status-filters .user-filter-pill");
+  const adminUpiIdInput = document.getElementById("admin-upi-id");
+  const adminUpiNameInput = document.getElementById("admin-upi-name");
+  const btnSaveUpiConfig = document.getElementById("btn-save-upi-config");
+  const upiConfigFeedback = document.getElementById("upi-config-feedback");
 
   let usersDirectoryCache = [];
   let studentsCache = [];
+  let paymentRequestsCache = [];
   let currentUserStatusFilter = "all";
+  let currentPaymentStatusFilter = "pending";
 
   // KPI Dashboard Cards
   const kpiTotalCourses = document.getElementById("kpi-total-courses");
@@ -106,6 +117,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const cdBreadcrumbTitle = document.getElementById("cd-breadcrumb-title");
   const cdCourseCategory = document.getElementById("cd-course-category");
   const cdCourseInstructor = document.getElementById("cd-course-instructor");
+  const cdCoursePriceBadge = document.getElementById("cd-course-price-badge");
+  const btnCdEditPrice = document.getElementById("btn-cd-edit-price");
   const cdCourseLevel = document.getElementById("cd-course-level");
   const cdCourseTitle = document.getElementById("cd-course-title");
   const cdCourseDesc = document.getElementById("cd-course-desc");
@@ -367,8 +380,181 @@ document.addEventListener("DOMContentLoaded", () => {
     updateStudentKPIs();
     syncStudentCourseDropdowns();
     renderStudentsTable();
+    loadPayments();
+    loadUpiSettings();
   }
   window.loadUsersDirectory = loadStudents;
+
+  async function loadUpiSettings() {
+    if (!adminUpiIdInput) return;
+    try {
+      const res = await fetch("/api/admin/settings/upi");
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.upi_id) adminUpiIdInput.value = data.upi_id;
+      if (adminUpiNameInput && data.upi_name) adminUpiNameInput.value = data.upi_name;
+    } catch {}
+  }
+
+  if (btnSaveUpiConfig) {
+    btnSaveUpiConfig.addEventListener("click", async () => {
+      const upi_id = adminUpiIdInput ? adminUpiIdInput.value.trim() : "";
+      const upi_name = adminUpiNameInput ? adminUpiNameInput.value.trim() : "PractQ Education";
+      if (!upi_id || !upi_id.includes("@")) {
+        alert("Please enter a valid UPI ID (e.g. yourname@oksbi).");
+        return;
+      }
+      btnSaveUpiConfig.disabled = true;
+      try {
+        const res = await fetch("/api/admin/settings/upi", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ upi_id, upi_name })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Failed to save UPI settings");
+        if (upiConfigFeedback) {
+          upiConfigFeedback.textContent = "✓ UPI Saved";
+          setTimeout(() => { upiConfigFeedback.textContent = ""; }, 2500);
+        }
+      } catch (err) {
+        alert("UPI Save failed: " + err.message);
+      } finally {
+        btnSaveUpiConfig.disabled = false;
+      }
+    });
+  }
+
+  async function loadPayments() {
+    if (!paymentsTableBody) return;
+    try {
+      const res = await fetch("/api/admin/payments");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      paymentRequestsCache = Array.isArray(data.requests) ? data.requests : [];
+      const sum = data.summary || {};
+      const pendingCount = Number(sum.pending_count || 0);
+      const rev = Number(sum.total_revenue || 0);
+      if (kpiPendingPayments) kpiPendingPayments.textContent = pendingCount;
+      if (kpiUpiRevenue) kpiUpiRevenue.textContent = `₹${rev.toLocaleString("en-IN")}`;
+      if (paymentsPendingBadge) paymentsPendingBadge.textContent = `${pendingCount} pending`;
+      renderPaymentsTable();
+    } catch (err) {
+      paymentsTableBody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 20px; color: var(--text-muted);">Unable to load payment requests right now.</td></tr>`;
+    }
+  }
+
+  function renderPaymentsTable() {
+    if (!paymentsTableBody) return;
+    const rows = currentPaymentStatusFilter === "all"
+      ? paymentRequestsCache
+      : paymentRequestsCache.filter(r => r.status === currentPaymentStatusFilter);
+
+    if (rows.length === 0) {
+      paymentsTableBody.innerHTML = `
+        <tr>
+          <td colspan="6" style="text-align: center; padding: 26px; color: var(--text-muted);">
+            No ${currentPaymentStatusFilter === "all" ? "" : currentPaymentStatusFilter + " "}payment requests yet.
+          </td>
+        </tr>`;
+      return;
+    }
+
+    paymentsTableBody.innerHTML = rows.map(r => {
+      const createdAt = r.created_at ? String(r.created_at).slice(0, 16).replace("T", " ") : "—";
+      const amt = Number(r.amount || 0);
+      const status = (r.status || "pending").toLowerCase();
+      return `
+        <tr>
+          <td>
+            <div style="font-weight: 700; color: #f8fafc;">${escapeHtml(r.student_name || "Student")}</div>
+            <div style="font-size: 0.78rem; color: var(--text-muted);">${escapeHtml(r.email || "")}</div>
+          </td>
+          <td>
+            <div style="font-weight: 600; color: #e2e8f0;">${escapeHtml(r.course_title || r.course_id)}</div>
+            <div style="font-size: 0.78rem; color: #34d399; font-weight: 700;">₹${amt.toLocaleString("en-IN")}</div>
+          </td>
+          <td>
+            <button type="button" class="utr-code-pill btn-copy-utr" data-utr="${escapeHtml(r.utr_number)}" title="Click to copy UTR">
+              ${escapeHtml(r.utr_number)} <span>📋</span>
+            </button>
+          </td>
+          <td style="font-size: 0.78rem; color: var(--text-muted);">${escapeHtml(createdAt)}</td>
+          <td><span class="payment-status-pill ${escapeHtml(status)}">${escapeHtml(status)}</span></td>
+          <td style="text-align: right;">
+            ${status === "pending" ? `
+              <div class="user-action-group">
+                <button type="button" class="btn-approve-payment" data-pay-id="${escapeHtml(r.id)}">✓ Approve &amp; Enroll</button>
+                <button type="button" class="btn-reject-payment" data-pay-id="${escapeHtml(r.id)}">✕ Reject</button>
+              </div>
+            ` : status === "rejected" ? `
+              <div class="user-action-group">
+                <button type="button" class="btn-approve-payment" data-pay-id="${escapeHtml(r.id)}" title="Override and approve">✓ Approve</button>
+              </div>
+            ` : `<span style="font-size: 0.78rem; color: #34d399; font-weight: 600;">Enrolled ✓</span>`}
+          </td>
+        </tr>`;
+    }).join("");
+
+    paymentsTableBody.querySelectorAll(".btn-copy-utr").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const utr = btn.dataset.utr || "";
+        if (navigator.clipboard && utr) navigator.clipboard.writeText(utr).catch(() => {});
+      });
+    });
+
+    paymentsTableBody.querySelectorAll(".btn-approve-payment").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const reqId = btn.dataset.payId;
+        if (!reqId) return;
+        btn.disabled = true;
+        btn.textContent = "Approving...";
+        try {
+          const res = await fetch(`/api/admin/payments/${encodeURIComponent(reqId)}/approve`, { method: "POST" });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.detail || "Approval failed");
+          await loadStudents();
+        } catch (err) {
+          alert("Failed to approve: " + err.message);
+          btn.disabled = false;
+          btn.textContent = "✓ Approve & Enroll";
+        }
+      });
+    });
+
+    paymentsTableBody.querySelectorAll(".btn-reject-payment").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const reqId = btn.dataset.payId;
+        if (!reqId) return;
+        const reason = prompt("Optional reason for rejecting this UTR:", "UTR mismatch / payment not received");
+        if (reason === null) return;
+        btn.disabled = true;
+        try {
+          const res = await fetch(`/api/admin/payments/${encodeURIComponent(reqId)}/reject`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ reason })
+          });
+          if (!res.ok) throw new Error("Reject failed");
+          await loadPayments();
+        } catch (err) {
+          alert("Failed to reject: " + err.message);
+          btn.disabled = false;
+        }
+      });
+    });
+  }
+
+  if (paymentFilterPills.length) {
+    paymentFilterPills.forEach(pill => {
+      pill.addEventListener("click", () => {
+        paymentFilterPills.forEach(p => p.classList.remove("active"));
+        pill.classList.add("active");
+        currentPaymentStatusFilter = pill.dataset.payFilter || "pending";
+        renderPaymentsTable();
+      });
+    });
+  }
 
   function updateStudentKPIs() {
     const totalUsers = usersDirectoryCache.length;
@@ -854,7 +1040,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
           <div class="course-stats-row">
             <span>🎬 ${lessonsCount} Video Lectures</span>
-            <span>🔒 Encrypted HLS Stream</span>
+            <span style="color: ${Number(c.price || 0) > 0 ? '#fcd34d' : '#34d399'}; font-weight: 700;">${Number(c.price || 0) > 0 ? `₹${Number(c.price)}` : 'Free'}</span>
           </div>
         </div>
         <div class="course-card-footer">
@@ -986,6 +1172,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const thumbnail = document.getElementById("new-course-thumbnail").value.trim();
       const tagline = document.getElementById("new-course-tagline").value.trim();
       const desc = document.getElementById("new-course-desc").value.trim();
+      const priceVal = Number(document.getElementById("new-course-price")?.value || 0);
       const submitBtn = document.getElementById("btn-submit-course");
 
       if (!title) {
@@ -1008,7 +1195,8 @@ document.addEventListener("DOMContentLoaded", () => {
             instructor_name: instructor,
             thumbnail,
             tagline,
-            description: desc
+            description: desc,
+            price: isNaN(priceVal) || priceVal < 0 ? 0 : priceVal
           })
         });
 
@@ -1067,6 +1255,34 @@ document.addEventListener("DOMContentLoaded", () => {
     if (cdCourseTitle) cdCourseTitle.textContent = activeCourse.title;
     if (cdCourseCategory) cdCourseCategory.textContent = activeCourse.category || "Computer Science";
     if (cdCourseInstructor) cdCourseInstructor.textContent = activeCourse.instructor_name || "Course Instructor";
+    if (cdCoursePriceBadge) {
+      const pVal = Number(activeCourse.price || 0);
+      cdCoursePriceBadge.textContent = pVal > 0 ? `Paid: ₹${pVal}` : "Free Course";
+    }
+    if (btnCdEditPrice) {
+      btnCdEditPrice.onclick = async () => {
+        const curPrice = Number(activeCourse.price || 0);
+        const input = prompt(`Enter price in ₹ INR for "${activeCourse.title}" (enter 0 for Free):`, String(curPrice));
+        if (input === null) return;
+        const nextPrice = Number(input.trim());
+        if (isNaN(nextPrice) || nextPrice < 0) {
+          alert("Please enter a valid non-negative number.");
+          return;
+        }
+        try {
+          const res = await fetch(`/api/admin/courses/${encodeURIComponent(activeCourse.id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ price: nextPrice })
+          });
+          if (!res.ok) throw new Error("Failed to update course price");
+          await loadCourses();
+          openCourseWorkspace(activeCourse.id);
+        } catch (err) {
+          alert("Could not update price: " + err.message);
+        }
+      };
+    }
     if (cdCourseLevel) cdCourseLevel.textContent = activeCourse.level || "All Levels";
     if (cdCourseDesc) cdCourseDesc.textContent = activeCourse.description || activeCourse.tagline || "High-speed encrypted video lectures and live interactive sessions.";
 

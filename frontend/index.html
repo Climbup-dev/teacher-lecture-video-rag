@@ -258,6 +258,13 @@
             </div>
           </div>
           <div class="kpi-card glass-panel">
+            <div class="kpi-icon amber">⏳</div>
+            <div class="kpi-data">
+              <span class="kpi-number" id="kpi-pending-payments">0</span>
+              <span class="kpi-label">Pending Approvals</span>
+            </div>
+          </div>
+          <div class="kpi-card glass-panel">
             <div class="kpi-icon emerald">📚</div>
             <div class="kpi-data">
               <span class="kpi-number" id="kpi-active-enrolled-courses">0</span>
@@ -265,11 +272,69 @@
             </div>
           </div>
           <div class="kpi-card glass-panel">
-            <div class="kpi-icon amber">📈</div>
+            <div class="kpi-icon amber">💰</div>
+            <div class="kpi-data">
+              <span class="kpi-number" id="kpi-upi-revenue">₹0</span>
+              <span class="kpi-label">Approved Revenue</span>
+            </div>
+          </div>
+          <div class="kpi-card glass-panel">
+            <div class="kpi-icon cyan">📈</div>
             <div class="kpi-data">
               <span class="kpi-number" id="kpi-avg-progress">0%</span>
               <span class="kpi-label">Avg. Completion</span>
             </div>
+          </div>
+        </div>
+
+        <!-- 1-Click UPI Payment Approvals Queue & Receiver Settings -->
+        <div class="payment-approvals-card glass-panel" id="payment-approvals-panel" style="margin-bottom: 22px;">
+          <div class="payment-approvals-header">
+            <div>
+              <h3 style="margin: 0; font-size: 1.05rem; font-weight: 700; color: #ffffff; display: flex; align-items: center; gap: 8px;">
+                <span>💳 1-Click UPI Payment Approvals</span>
+                <span class="tab-badge" id="payments-pending-badge" style="background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35);">0 pending</span>
+              </h3>
+              <p style="margin: 3px 0 0; font-size: 0.78rem; color: var(--text-muted);">
+                Verify UPI Reference / UTR numbers and unlock paid student access in one click.
+              </p>
+            </div>
+            <div class="user-filter-pills" id="payment-status-filters">
+              <button type="button" class="user-filter-pill active" data-pay-filter="pending">Pending</button>
+              <button type="button" class="user-filter-pill" data-pay-filter="approved">Approved</button>
+              <button type="button" class="user-filter-pill" data-pay-filter="rejected">Rejected</button>
+              <button type="button" class="user-filter-pill" data-pay-filter="all">All</button>
+            </div>
+          </div>
+
+          <div class="upi-config-bar">
+            <span style="font-size: 0.78rem; color: #a5b4fc; font-weight: 600; white-space: nowrap;">UPI Receiver:</span>
+            <input type="text" id="admin-upi-id" class="form-input upi-inline-input" placeholder="Enter your UPI ID (e.g. name@oksbi)" autocomplete="off">
+            <input type="text" id="admin-upi-name" class="form-input upi-inline-input" placeholder="Display Name (e.g. PractQ Education)">
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-save-upi-config" style="white-space: nowrap;">Save UPI ID</button>
+            <span id="upi-config-feedback" style="font-size: 0.75rem; color: #34d399;"></span>
+          </div>
+
+          <div class="table-responsive">
+            <table class="students-table">
+              <thead>
+                <tr>
+                  <th>Student</th>
+                  <th>Course &amp; Amount</th>
+                  <th>UTR / Ref Number</th>
+                  <th>Submitted</th>
+                  <th>Status</th>
+                  <th style="text-align: right;">1-Click Action</th>
+                </tr>
+              </thead>
+              <tbody id="payments-table-body">
+                <tr>
+                  <td colspan="6" style="text-align: center; padding: 24px; color: var(--text-muted);">
+                    Loading payment verification queue...
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
 
@@ -551,6 +616,8 @@
             <span class="breadcrumb-current" id="cd-breadcrumb-title" style="font-size: 1.15rem; font-weight: 700; color: #fff;">Course Title</span>
             <span class="badge-mini" id="cd-course-category" style="background: rgba(99, 102, 241, 0.15); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.3);">Computer Science</span>
             <span class="badge-mini" id="cd-course-instructor" style="background: rgba(56, 211, 153, 0.1); color: #38d399; border: 1px solid rgba(56, 211, 153, 0.25);">Course Instructor</span>
+            <span class="badge-mini" id="cd-course-price-badge" style="background: rgba(245, 158, 11, 0.14); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.3);">Free</span>
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-cd-edit-price" style="padding: 4px 10px; font-size: 0.76rem;">Edit Price</button>
           </div>
           <div class="breadcrumb-right" style="display: flex; align-items: center; gap: 10px;">
             <button class="btn btn-sm btn-secondary" id="btn-cd-refresh">
@@ -955,7 +1022,7 @@
 
   </div>
 
-  <script src="app.js?v=20261209_pro_admin_users"></script>
+  <script src="app.js?v=20261209_payments_admin"></script>
 
   <!-- ========== CREATE COURSE MODAL (POPUP DIALOG) ========== -->
   <style id="cc-modal-critical-styles">
@@ -1278,6 +1345,10 @@
           <div class="cc-field">
             <label class="cc-label" for="new-course-thumbnail">Thumbnail Image URL <span class="cc-opt">(Optional)</span></label>
             <input type="url" id="new-course-thumbnail" class="cc-input" placeholder="https://images.unsplash.com/...">
+          </div>
+          <div class="cc-field">
+            <label class="cc-label" for="new-course-price">Course Price (₹ INR — 0 for Free)</label>
+            <input type="number" id="new-course-price" class="cc-input" min="0" step="1" value="0" placeholder="0 for Free, or e.g. 499">
           </div>
         </div>
 

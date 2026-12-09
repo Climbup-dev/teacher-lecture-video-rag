@@ -333,6 +333,27 @@ class CourseCreateRequest(BaseModel):
     instructor_name: Optional[str] = "Course Instructor"
     thumbnail: Optional[str] = ""
     tagline: Optional[str] = ""
+    price: Optional[float] = 0.0
+
+class CourseUpdateRequest(BaseModel):
+    price: Optional[float] = None
+    title: Optional[str] = None
+    category: Optional[str] = None
+    level: Optional[str] = None
+    instructor_name: Optional[str] = None
+    tagline: Optional[str] = None
+    description: Optional[str] = None
+
+class PaymentSubmitRequest(BaseModel):
+    course_id: str
+    utr_number: str
+
+class PaymentRejectRequest(BaseModel):
+    reason: Optional[str] = ""
+
+class UpiSettingsRequest(BaseModel):
+    upi_id: str
+    upi_name: Optional[str] = "PractQ Education"
 
 class StudentEnrollRequest(BaseModel):
     name: str
@@ -376,9 +397,33 @@ def create_course(
         description=req.description or "",
         instructor_name=req.instructor_name or "Course Instructor",
         thumbnail=req.thumbnail or "",
-        tagline=req.tagline or ""
+        tagline=req.tagline or "",
+        price=float(req.price or 0.0)
     )
     return {"status": "success", "message": f"Course '{req.title}' created successfully.", "course": course}
+
+@app.patch("/api/admin/courses/{course_id}")
+def admin_update_course(
+    course_id: str,
+    req: CourseUpdateRequest,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
+    reload_config()
+    updates = {
+        "price": req.price,
+        "title": req.title.strip() if req.title else None,
+        "category": req.category,
+        "level": req.level,
+        "instructor_name": req.instructor_name,
+        "tagline": req.tagline,
+        "description": req.description,
+    }
+    updated = db.update_course(course_id, updates)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    return {"status": "success", "course": updated}
 
 @app.delete("/api/courses/{course_id}")
 def delete_course(
@@ -610,6 +655,60 @@ def get_lesson(lesson_id: str):
     }
 
 
+def _is_supabase_user_suspended(user_data: Dict[str, Any]) -> bool:
+    banned_until = user_data.get("banned_until")
+    if not banned_until:
+        return False
+    try:
+        dt = datetime.datetime.fromisoformat(str(banned_until).replace("Z", "+00:00"))
+        return dt > datetime.datetime.now(datetime.timezone.utc)
+    except Exception:
+        return True
+
+
+def verify_supabase_user_only(
+    authorization_header: Optional[str],
+    token_param: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Verifies a Supabase user JWT token and checks suspension/ban status."""
+    token = None
+    if authorization_header and authorization_header.startswith("Bearer "):
+        token = authorization_header.split(" ", 1)[1].strip()
+    elif token_param:
+        token = token_param.strip()
+
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required: No bearer token or token query parameter provided."
+        )
+
+    user_url = f"{Config.SUPABASE_URL}/auth/v1/user"
+    auth_headers = {
+        "apikey": Config.SUPABASE_KEY,
+        "Authorization": f"Bearer {token}"
+    }
+    try:
+        user_res = db.session.get(user_url, headers=auth_headers, timeout=6)
+        if not user_res.ok:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid, expired, or revoked student session token."
+            )
+        user_data = user_res.json()
+        user_id = user_data.get("id")
+        if not user_id:
+            raise HTTPException(status_code=401, detail="Invalid user session payload.")
+        if _is_supabase_user_suspended(user_data):
+            raise HTTPException(status_code=403, detail="Your account is suspended. Please contact administrator.")
+        return {"user_id": user_id, "user": user_data, "token": token}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(f"[Auth Error] Supabase user check exception: {e}")
+        raise HTTPException(status_code=401, detail="Authentication verification failed.")
+
+
 def verify_supabase_user_and_enrollment(
     authorization_header: Optional[str],
     token_param: Optional[str],
@@ -618,7 +717,7 @@ def verify_supabase_user_and_enrollment(
     """
     Verifies Supabase JWT token authenticity and checks that the student is enrolled in course_id.
     Includes in-memory TTL caching and connection pooling to eliminate ~300ms network roundtrips on repeated video playback pings.
-    Returns 401 if unauthenticated, 403 if not enrolled.
+    Returns 401 if unauthenticated, 403 if not enrolled or suspended.
     """
     token = None
     if authorization_header and authorization_header.startswith("Bearer "):
@@ -641,26 +740,9 @@ def verify_supabase_user_and_enrollment(
             if now - cached_time < AUTH_CACHE_TTL_SECONDS:
                 return cached_val
 
-    # 1. Verify token authenticity with Supabase Auth using pooled HTTP session
-    user_url = f"{Config.SUPABASE_URL}/auth/v1/user"
-    auth_headers = {
-        "apikey": Config.SUPABASE_KEY,
-        "Authorization": f"Bearer {token}"
-    }
-    try:
-        user_res = db.session.get(user_url, headers=auth_headers, timeout=6)
-        if not user_res.ok:
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid, expired, or revoked student session token."
-            )
-        user_data = user_res.json()
-        user_id = user_data.get("id")
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning(f"[Auth Error] Supabase user check exception: {e}")
-        raise HTTPException(status_code=401, detail="Authentication verification failed.")
+    verified = verify_supabase_user_only(authorization_header, token_param)
+    user_data = verified["user"]
+    user_id = verified["user_id"]
 
     # 2. Check student course enrollment
     service_headers = {
@@ -2161,6 +2243,9 @@ def admin_update_user(
             role=req.role,
             banned=req.banned
         )
+        if req.banned is not None:
+            with _auth_cache_lock:
+                _auth_enrollment_cache.clear()
         return {"status": "success", "updated": updated}
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -2198,6 +2283,173 @@ def admin_delete_user(
     reload_config()
     deleted = db.delete_user_account(user_id)
     return {"status": "success", "deleted": deleted}
+
+# ==========================================
+# UPI PAYMENT VERIFICATION & 1-CLICK APPROVE
+# ==========================================
+@app.get("/api/courses/{course_id}/payment-info")
+def get_course_payment_info(course_id: str):
+    reload_config()
+    course = db.get_course(course_id)
+    if not course:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    price = max(0.0, float(course.get("price") or 0.0))
+    upi_cfg = db.get_upi_settings()
+    return {
+        "course_id": course_id,
+        "course_title": course.get("title") or course_id,
+        "price": price,
+        "is_free": price <= 0,
+        "upi_configured": bool(upi_cfg.get("upi_id")),
+        "upi_id": upi_cfg.get("upi_id") or "",
+        "upi_name": upi_cfg.get("upi_name") or "PractQ Education",
+    }
+
+@app.post("/api/courses/{course_id}/enroll-free")
+def enroll_free_course(
+    course_id: str,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = Query(None)
+):
+    """Strictly permits free enrollment ONLY when course.price <= 0 in database."""
+    reload_config()
+    verified = verify_supabase_user_only(authorization, token)
+    user_data = verified["user"]
+    user_id = verified["user_id"]
+    email = (user_data.get("email") or "").strip().lower()
+    meta = user_data.get("user_metadata") or {}
+    full_name = (meta.get("full_name") or meta.get("name") or (email.split("@")[0] if email else "Student")).strip()
+
+    course = db.get_course(course_id)
+    if not course:
+        raise HTTPException(status_code=404, detail="Course not found.")
+
+    price = max(0.0, float(course.get("price") or 0.0))
+    if price > 0:
+        raise HTTPException(
+            status_code=402,
+            detail=f"This is a paid course (INR {int(price)}). Complete UPI payment verification to enroll."
+        )
+
+    enrolled_user = db.create_or_enroll_user(
+        name=full_name,
+        email=email,
+        course_id=course_id,
+        role="student",
+    )
+    return {"status": "success", "enrolled": True, "user": enrolled_user}
+
+@app.get("/api/payments/my-status")
+def get_my_payment_status(
+    course_id: str = Query(...),
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = Query(None)
+):
+    reload_config()
+    verified = verify_supabase_user_only(authorization, token)
+    user_data = verified["user"]
+    user_id = verified["user_id"]
+    email = (user_data.get("email") or "").strip().lower()
+    return db.get_user_payment_status(user_id=user_id, course_id=course_id, email=email)
+
+@app.post("/api/payments/submit")
+def submit_payment_utr(
+    req: PaymentSubmitRequest,
+    request: Request,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = Query(None)
+):
+    reload_config()
+    verified = verify_supabase_user_only(authorization, token)
+    user_data = verified["user"]
+    user_id = verified["user_id"]
+    email = (user_data.get("email") or "").strip().lower()
+    meta = user_data.get("user_metadata") or {}
+    student_name = (meta.get("full_name") or meta.get("name") or (email.split("@")[0] if email else "Student")).strip()
+
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_rate_limit(f"{user_id}:{client_ip}", "payment_submit", max_requests=8, window_seconds=600)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"Too many payment submissions. Please wait {retry_after}s.")
+
+    try:
+        created = db.create_payment_request(
+            user_id=user_id,
+            email=email,
+            student_name=student_name,
+            course_id=req.course_id.strip(),
+            utr_number=req.utr_number,
+        )
+        return {"status": "success", "request": created}
+    except LookupError as le:
+        raise HTTPException(status_code=404, detail=str(le))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+@app.get("/api/admin/payments")
+def admin_list_payments(
+    status: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
+    reload_config()
+    return db.list_payment_requests(status_filter=status)
+
+@app.post("/api/admin/payments/{request_id}/approve")
+def admin_approve_payment(
+    request_id: str,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
+    admin_info = verify_admin_or_instructor_auth(authorization, x_admin_key)
+    reload_config()
+    reviewer = (admin_info.get("user") or {}).get("email") or admin_info.get("user_id") or "admin"
+    try:
+        result = db.approve_payment_request(request_id, reviewer=reviewer)
+        with _auth_cache_lock:
+            _auth_enrollment_cache.clear()
+        return {"status": "success", **result}
+    except LookupError as le:
+        raise HTTPException(status_code=404, detail=str(le))
+
+@app.post("/api/admin/payments/{request_id}/reject")
+def admin_reject_payment(
+    request_id: str,
+    req: PaymentRejectRequest,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
+    admin_info = verify_admin_or_instructor_auth(authorization, x_admin_key)
+    reload_config()
+    reviewer = (admin_info.get("user") or {}).get("email") or admin_info.get("user_id") or "admin"
+    try:
+        updated = db.reject_payment_request(request_id, reason=req.reason or "", reviewer=reviewer)
+        return {"status": "success", "request": updated}
+    except LookupError as le:
+        raise HTTPException(status_code=404, detail=str(le))
+
+@app.get("/api/admin/settings/upi")
+def admin_get_upi_settings(
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
+    reload_config()
+    return {"status": "success", **db.get_upi_settings()}
+
+@app.post("/api/admin/settings/upi")
+def admin_save_upi_settings(
+    req: UpiSettingsRequest,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
+    reload_config()
+    if not req.upi_id or "@" not in req.upi_id:
+        raise HTTPException(status_code=400, detail="Valid UPI ID (e.g. yourname@upi) is required.")
+    saved = db.save_upi_settings(upi_id=req.upi_id, upi_name=req.upi_name or "PractQ Education")
+    return {"status": "success", **saved}
 
 # Mount uploads directory for fallback video streaming
 uploads_path = Config.UPLOADS_DIR
