@@ -199,7 +199,7 @@ def ensure_lesson_hls_packaged(lesson_id: str, lesson_data: Optional[Dict[str, A
                 lesson_id=lesson_id,
                 input_file_path=temp_media_path,
                 output_hls_dir=hls_dir,
-                segment_duration=6
+                segment_duration=4
             )
             if res and playlist_file.exists():
                 # Asynchronously sync package to Cloudflare R2 and run LRU eviction check
@@ -637,7 +637,7 @@ def verify_supabase_user_and_enrollment(
 
 
 @app.post("/api/lessons/{lesson_id}/stream-token")
-async def create_lesson_stream_token(
+def create_lesson_stream_token(
     lesson_id: str,
     request: Request,
     token: Optional[str] = Query(None),
@@ -682,7 +682,7 @@ async def create_lesson_stream_token(
 
 
 @app.api_route("/api/lessons/{lesson_id}/stream", methods=["GET", "HEAD"])
-async def stream_lesson_video(
+def stream_lesson_video(
     lesson_id: str,
     request: Request,
     token: Optional[str] = Query(None),
@@ -869,7 +869,7 @@ async def stream_lesson_video(
 
 # --- ENCRYPTED HLS ANTI-PIRACY STREAMING (Udemy/Hotstar grade AES-128) ---
 @app.api_route("/api/lessons/{lesson_id}/hls/master.m3u8", methods=["GET", "HEAD"])
-async def get_lesson_hls_playlist(
+def get_lesson_hls_playlist(
     lesson_id: str,
     request: Request,
     token: Optional[str] = Query(None),
@@ -997,7 +997,7 @@ async def get_lesson_hls_playlist(
 
 
 @app.get("/api/lessons/{lesson_id}/hls/key")
-async def get_lesson_hls_key(
+def get_lesson_hls_key(
     lesson_id: str,
     request: Request,
     st: Optional[str] = Query(None),
@@ -1088,7 +1088,7 @@ async def get_lesson_hls_key(
 
 
 @app.get("/api/lessons/{lesson_id}/hls/{segment_name}")
-async def get_lesson_hls_segment(
+def get_lesson_hls_segment(
     lesson_id: str,
     segment_name: str,
     request: Request,
@@ -1171,16 +1171,27 @@ async def get_lesson_hls_segment(
         if r2.is_configured():
             r2_bytes = r2.get_hls_file_bytes(lesson_id, clean_seg)
             if r2_bytes:
-                # Cache locally in background so next hit on this container instance is instantaneous
+                # Cache locally so subsequent hits (including HTTP Range) serve cleanly via FileResponse
                 try:
                     seg_file.parent.mkdir(parents=True, exist_ok=True)
                     seg_file.write_bytes(r2_bytes)
+                    return FileResponse(
+                        path=str(seg_file),
+                        media_type="video/mp2t",
+                        headers={
+                            "Accept-Ranges": "bytes",
+                            "Cache-Control": "public, max-age=86400, s-maxage=604800, immutable",
+                            "Access-Control-Allow-Origin": "*",
+                            "Access-Control-Allow-Headers": "X-Climbup-Player, Range, Authorization",
+                        }
+                    )
                 except Exception:
                     pass
                 return Response(
                     content=r2_bytes,
                     media_type="video/mp2t",
                     headers={
+                        "Accept-Ranges": "bytes",
                         "Cache-Control": "public, max-age=86400, s-maxage=604800, immutable",
                         "Access-Control-Allow-Origin": "*",
                         "Access-Control-Allow-Headers": "X-Climbup-Player, Range, Authorization",
@@ -1192,6 +1203,7 @@ async def get_lesson_hls_segment(
         path=str(seg_file),
         media_type="video/mp2t",
         headers={
+            "Accept-Ranges": "bytes",
             "Cache-Control": "public, max-age=86400, s-maxage=604800, immutable",
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Headers": "X-Climbup-Player, Range, Authorization",
