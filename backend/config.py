@@ -13,14 +13,7 @@ class Config:
     BASE_DIR = BASE_DIR
     ENV_PATH = ENV_PATH
     
-    # Required API Keys
-    DEEPGRAM_API_KEY = os.getenv("DEEPGRAM_API_KEY", "")
-    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-    GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-    GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-    GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-    OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
-    OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "nvidia/nemotron-3.5-lightning:free")
+    # Core Infrastructure Keys (Supabase, Google Drive, Cloudflare R2, Agora)
     
     # Supabase (PostgreSQL + pgvector)
     SUPABASE_URL = os.getenv("SUPABASE_URL", "")
@@ -102,13 +95,6 @@ def reload_config(force: bool = False):
     _last_sa_mtime = current_sa_mtime
 
     load_dotenv(ENV_PATH, override=True)
-    Config.DEEPGRAM_API_KEY = os.getenv("DEEPGRAM_API_KEY", "")
-    Config.GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-    Config.GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-    Config.GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-    Config.GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-    Config.OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
-    Config.OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "nvidia/nemotron-3.5-lightning:free")
     Config.SUPABASE_URL = os.getenv("SUPABASE_URL", "")
     Config.SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY", "")
     Config.GOOGLE_CREDENTIALS_JSON = os.getenv("GOOGLE_CREDENTIALS_JSON", "")

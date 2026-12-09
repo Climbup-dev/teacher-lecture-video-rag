@@ -364,35 +364,16 @@ class GoogleDriveManager:
 
         # Chunk clamp: Cloud Run has a strict 32 MB response payload limit.
         # Clamping open-ended / large ranges to 5 MB chunks guarantees fast TTFB, smooth buffering, and zero 500 errors.
+        from fastapi import HTTPException
+        from backend.security import parse_byte_range
+
         MAX_CHUNK_SIZE = 5 * 1024 * 1024
-
-        start = 0
-        end = total_size - 1 if total_size > 0 else 0
-        status_code = 200
-
-        if range_header and range_header.startswith("bytes="):
-            range_val = range_header.replace("bytes=", "").strip()
-            parts = range_val.split("-")
-            if parts[0]:
-                start = int(parts[0])
-            if len(parts) > 1 and parts[1]:
-                end = int(parts[1])
-            else:
-                # Open-ended Range e.g. 'bytes=0-'
-                end = min(start + MAX_CHUNK_SIZE - 1, total_size - 1) if total_size > 0 else start
-            status_code = 206
-        else:
-            # Full GET without Range header
-            if total_size > MAX_CHUNK_SIZE:
-                end = MAX_CHUNK_SIZE - 1
-                status_code = 206
-
-        if total_size > 0 and end >= total_size:
-            end = total_size - 1
-
-        # Hard safety ceiling: single chunk never exceeds 8 MB
-        if (end - start + 1) > (8 * 1024 * 1024):
-            end = start + (8 * 1024 * 1024) - 1
+        try:
+            status_code, start, end = parse_byte_range(range_header, total_size, MAX_CHUNK_SIZE)
+        except HTTPException as range_err:
+            if range_err.status_code == 416:
+                return 416, dict(range_err.headers or {"Content-Range": f"bytes */{total_size}", "Accept-Ranges": "bytes"}), iter([])
+            raise
 
         content_length = (end - start + 1) if total_size > 0 else 0
 

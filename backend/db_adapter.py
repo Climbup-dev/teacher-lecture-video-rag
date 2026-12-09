@@ -1,5 +1,6 @@
 import os
 import json
+import math
 import uuid
 import threading
 import datetime
@@ -9,14 +10,15 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from backend.config import Config
-from backend.vector_embedder import VectorEmbedder
+
+_GLOBAL_STORE_LOCK = threading.RLock()
 
 class DBAdapter:
     def __init__(self, supabase_url: str = "", supabase_key: str = ""):
         self.supabase_url = (supabase_url or Config.SUPABASE_URL).rstrip("/")
         self.supabase_key = supabase_key or Config.SUPABASE_KEY
         self.storage_file = Config.CHUNKS_DIR / "local_store.json"
-        self._store_lock = threading.RLock()
+        self._store_lock = _GLOBAL_STORE_LOCK
         
         # Configure pooled HTTP session for fast, keep-alive Supabase REST queries
         self.session = requests.Session()
@@ -102,7 +104,7 @@ class DBAdapter:
             if "lessons" not in data or not isinstance(data["lessons"], dict):
                 data["lessons"] = {}
             # Atomic file write to avoid reading truncated JSON mid-write across threads
-            temp_path = self.storage_file.with_name(f"{self.storage_file.name}.{os.getpid()}.tmp")
+            temp_path = self.storage_file.with_name(f"{self.storage_file.name}.{os.getpid()}.{threading.get_ident()}.tmp")
             try:
                 with open(temp_path, "w", encoding="utf-8") as f:
                     json.dump(data, f, indent=2)
@@ -517,8 +519,11 @@ class DBAdapter:
         scored_chunks = []
         for chunk in unique_chunks:
             emb = chunk.get("embedding", [])
-            if emb:
-                score = VectorEmbedder.cosine_similarity(query_embedding, emb)
+            if emb and query_embedding and len(emb) == len(query_embedding):
+                dot = sum(a * b for a, b in zip(query_embedding, emb))
+                na = math.sqrt(sum(a * a for a in query_embedding))
+                nb = math.sqrt(sum(b * b for b in emb))
+                score = (dot / (na * nb)) if (na > 0 and nb > 0) else 0.0
                 scored_chunks.append({
                     **chunk,
                     "similarity_score": round(score, 4)
@@ -1087,10 +1092,10 @@ class DBAdapter:
                 )
                 if res.ok and res.json():
                     created = res.json()[0]
-                    # Also keep local store updated
-                    store = self._read_local_store()
-                    store["jobs"][job_id] = created
-                    self._write_local_store(store)
+                    with self._store_lock:
+                        store = self._read_local_store()
+                        store["jobs"][job_id] = created
+                        self._write_local_store(store)
                     return created
                 else:
                     print(f"[Supabase] ingestion_jobs insert notice HTTP {res.status_code}: {res.text}")
@@ -1098,9 +1103,10 @@ class DBAdapter:
                 print(f"[Supabase] create_job warning: {e}")
 
         # 2. Local store persistence
-        store = self._read_local_store()
-        store["jobs"][job_id] = job_payload
-        self._write_local_store(store)
+        with self._store_lock:
+            store = self._read_local_store()
+            store["jobs"][job_id] = job_payload
+            self._write_local_store(store)
         return job_payload
 
     def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
@@ -1163,28 +1169,29 @@ class DBAdapter:
         import datetime
         now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-        store = self._read_local_store()
-        job = store.get("jobs", {}).get(job_id) or self.get_job(job_id)
-        if not job:
-            return None
+        with self._store_lock:
+            store = self._read_local_store()
+            job = store.get("jobs", {}).get(job_id) or self.get_job(job_id)
+            if not job:
+                return None
 
-        job["current_stage"] = stage
-        job["status"] = status
-        job["progress_percent"] = max(0, min(100, progress_percent))
-        if stage_message:
-            job["stage_message"] = stage_message
-        if error_message is not None:
-            job["error_message"] = error_message
-        job["updated_at"] = now_iso
+            job["current_stage"] = stage
+            job["status"] = status
+            job["progress_percent"] = max(0, min(100, progress_percent))
+            if stage_message:
+                job["stage_message"] = stage_message
+            if error_message is not None:
+                job["error_message"] = error_message
+            job["updated_at"] = now_iso
 
-        if checkpoint_data:
-            if "checkpoints" not in job or not isinstance(job["checkpoints"], dict):
-                job["checkpoints"] = {}
-            job["checkpoints"].update(checkpoint_data)
+            if checkpoint_data:
+                if "checkpoints" not in job or not isinstance(job["checkpoints"], dict):
+                    job["checkpoints"] = {}
+                job["checkpoints"].update(checkpoint_data)
 
-        # Update local store
-        store["jobs"][job_id] = job
-        self._write_local_store(store)
+            store = self._read_local_store()
+            store["jobs"][job_id] = job
+            self._write_local_store(store)
 
         # Sync to Supabase
         if self.supabase_url and self.supabase_key:
@@ -1224,25 +1231,27 @@ class DBAdapter:
         import datetime
         now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-        store = self._read_local_store()
-        job = store.get("jobs", {}).get(job_id) or self.get_job(job_id)
-        if not job:
-            return None
+        with self._store_lock:
+            store = self._read_local_store()
+            job = store.get("jobs", {}).get(job_id) or self.get_job(job_id)
+            if not job:
+                return None
 
-        job["status"] = "COMPLETED"
-        job["current_stage"] = "COMPLETED"
-        job["progress_percent"] = 100
-        job["stage_message"] = stage_message
-        job["lesson_id"] = lesson_id
-        job["completed_at"] = now_iso
-        job["updated_at"] = now_iso
-        if "checkpoints" not in job or not isinstance(job["checkpoints"], dict):
-            job["checkpoints"] = {}
-        job["checkpoints"]["duration_seconds"] = duration_seconds
-        job["checkpoints"]["total_chunks_indexed"] = total_chunks
+            job["status"] = "COMPLETED"
+            job["current_stage"] = "COMPLETED"
+            job["progress_percent"] = 100
+            job["stage_message"] = stage_message
+            job["lesson_id"] = lesson_id
+            job["completed_at"] = now_iso
+            job["updated_at"] = now_iso
+            if "checkpoints" not in job or not isinstance(job["checkpoints"], dict):
+                job["checkpoints"] = {}
+            job["checkpoints"]["duration_seconds"] = duration_seconds
+            job["checkpoints"]["total_chunks_indexed"] = total_chunks
 
-        store["jobs"][job_id] = job
-        self._write_local_store(store)
+            store = self._read_local_store()
+            store["jobs"][job_id] = job
+            self._write_local_store(store)
 
         if self.supabase_url and self.supabase_key:
             try:
@@ -1273,19 +1282,21 @@ class DBAdapter:
         import datetime
         now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-        store = self._read_local_store()
-        job = store.get("jobs", {}).get(job_id) or self.get_job(job_id)
-        if not job:
-            return None
+        with self._store_lock:
+            store = self._read_local_store()
+            job = store.get("jobs", {}).get(job_id) or self.get_job(job_id)
+            if not job:
+                return None
 
-        job["status"] = "FAILED"
-        job["current_stage"] = "FAILED"
-        job["error_message"] = error_message
-        job["stage_message"] = f"Failed: {error_message}"
-        job["updated_at"] = now_iso
+            job["status"] = "FAILED"
+            job["current_stage"] = "FAILED"
+            job["error_message"] = error_message
+            job["stage_message"] = f"Failed: {error_message}"
+            job["updated_at"] = now_iso
 
-        store["jobs"][job_id] = job
-        self._write_local_store(store)
+            store = self._read_local_store()
+            store["jobs"][job_id] = job
+            self._write_local_store(store)
 
         if self.supabase_url and self.supabase_key:
             try:
@@ -1313,27 +1324,28 @@ class DBAdapter:
         import datetime
         now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-        store = self._read_local_store()
-        if "jobs" not in store or not isinstance(store["jobs"], dict):
-            store["jobs"] = {}
+        with self._store_lock:
+            store = self._read_local_store()
+            if "jobs" not in store or not isinstance(store["jobs"], dict):
+                store["jobs"] = {}
 
-        job = store["jobs"].get(job_id) or self.get_job(job_id)
-        if not job:
-            return False
+            job = store["jobs"].get(job_id) or self.get_job(job_id)
+            if not job:
+                return False
 
-        if job.get("status") in ("COMPLETED", "FAILED", "CANCELLED"):
-            return False
+            if job.get("status") in ("COMPLETED", "FAILED", "CANCELLED"):
+                return False
 
-        job["status"] = "CANCELLED"
-        job["current_stage"] = "CANCELLED"
-        job["stage_message"] = "Job cancelled by instructor."
-        job["updated_at"] = now_iso
+            job["status"] = "CANCELLED"
+            job["current_stage"] = "CANCELLED"
+            job["stage_message"] = "Job cancelled by instructor."
+            job["updated_at"] = now_iso
 
-        store = self._read_local_store()
-        if "jobs" not in store or not isinstance(store["jobs"], dict):
-            store["jobs"] = {}
-        store["jobs"][job_id] = job
-        self._write_local_store(store)
+            store = self._read_local_store()
+            if "jobs" not in store or not isinstance(store["jobs"], dict):
+                store["jobs"] = {}
+            store["jobs"][job_id] = job
+            self._write_local_store(store)
 
         if self.supabase_url and self.supabase_key:
             try:

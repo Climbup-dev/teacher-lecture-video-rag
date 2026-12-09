@@ -72,7 +72,7 @@ class SecurityAuditTestSuite(unittest.TestCase):
         self.assertEqual(res.status_code, 401)
 
         # POST update-config
-        res = self.client.post("/api/update-config", json={"deepgram_key": "fake"})
+        res = self.client.post("/api/update-config", json={"drive_folder_id": "fake"})
         self.assertEqual(res.status_code, 401)
 
     def test_06_signed_token_generation_and_speed(self):

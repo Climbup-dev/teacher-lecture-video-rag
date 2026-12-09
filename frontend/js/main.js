@@ -5,7 +5,6 @@ import { initCoursesTab } from "./tabs/courses.js";
 import { initUploadTab } from "./tabs/upload.js";
 import { initMaterialsTab } from "./tabs/materials.js";
 import { initStudioTab } from "./tabs/studio.js";
-import { initChatTab } from "./tabs/chat.js";
 import { initStudentsTab } from "./tabs/students.js";
 
 
@@ -87,7 +86,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   initUploadTab();
   initMaterialsTab();
   initStudioTab();
-  initChatTab();
   initStudentsTab();
 
   // Settings Modal Handlers
@@ -110,20 +108,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (settingsForm) {
     settingsForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const gemKey = document.getElementById("set-gemini")?.value?.trim();
-      const deepKey = document.getElementById("set-deepgram")?.value?.trim();
-
-      const payload = {};
-      if (gemKey) payload.gemini_key = gemKey;
-      if (deepKey) payload.deepgram_key = deepKey;
-
-      try {
-        await api.updateConfig(payload);
-        if (settingsModal) settingsModal.style.display = "none";
-        alert("Cloud keys updated successfully!");
-      } catch (err) {
-        alert("Failed to update settings: " + err.message);
-      }
+    const payload = {};
+    try {
+      await api.updateConfig(payload);
+      if (settingsModal) settingsModal.style.display = "none";
+      alert("Settings updated successfully!");
+    } catch (err) {
+      alert("Failed to update settings: " + err.message);
+    }
     });
   }
 

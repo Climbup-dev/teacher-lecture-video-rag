@@ -12,8 +12,8 @@ logger = logging.getLogger("climbup.notifier")
 class EmailNotifier:
     """
     pracTQ Mentor Studio Email Notification Service.
-    Automatically alerts instructors and mentors upon completion of the AI lecture pipeline
-    (Deepgram Nova-2, Gemini Concept Boundaries, Vector Embeddings & Practice Quizzes).
+    Automatically alerts instructors and mentors when an uploaded lecture video
+    has been packaged into AES-128 encrypted HLS and synced to Cloudflare R2.
     """
 
     SYSTEM_NAME = "pracTQ Mentor Studio"
@@ -87,7 +87,7 @@ class EmailNotifier:
         duration_label = f"{mins}m {secs}s" if mins > 0 else f"{secs}s"
         target_studio_url = studio_url or f"http://localhost:{Config.PORT}"
 
-        subject = f"[{cls.SYSTEM_NAME}] AI Pipeline Completed: {title}"
+        subject = f"[{cls.SYSTEM_NAME}] Video Streaming Ready: {title}"
 
         # HTML Email Body with modern pracTQ Mentor Studio styling
         html_content = f"""<!DOCTYPE html>
@@ -119,16 +119,16 @@ class EmailNotifier:
 <body>
   <div class="container">
     <div class="header">
-      <div class="badge">pracTQ AI Engine</div>
+      <div class="badge">pracTQ Streaming Engine</div>
       <h1 class="title">{cls.SYSTEM_NAME}</h1>
-      <p class="subtitle">Automated Ingestion & Pedagogical RAG Pipeline</p>
+      <p class="subtitle">Automated Encrypted HLS Packaging & R2 Delivery Pipeline</p>
     </div>
     <div class="content">
       <p style="font-size: 15px; color: #f1f5f9; margin-top: 0;">
         Hello Mentor,
       </p>
       <p style="font-size: 14px; color: #94a3b8; line-height: 1.6;">
-        A new lecture video has finished full AI ingestion and is now completely synchronized. The video was made immediately accessible to enrolled students via encrypted, DRM-hardened streaming upon upload.
+        A new lecture video has been packaged into AES-128 encrypted HLS segments and synced to Cloudflare R2. Students can stream this lecture immediately with zero buffering and anti-piracy protection.
       </p>
       
       <div class="card">
@@ -154,13 +154,11 @@ class EmailNotifier:
         </div>
       </div>
 
-      <h3 style="font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #94a3b8; margin: 24px 0 12px 0;">Completed AI Pipeline Stages:</h3>
+      <h3 style="font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #94a3b8; margin: 24px 0 12px 0;">Completed Streaming Pipeline Stages:</h3>
       <div class="steps-list">
-        <div class="step-item"><span class="step-icon">✓</span> 16kHz Audio Extraction (FFmpeg WAV)</div>
-        <div class="step-item"><span class="step-icon">✓</span> Deepgram Nova-2 Word-Level Diarization & Timestamps</div>
-        <div class="step-item"><span class="step-icon">✓</span> Gemini Semantic Concept Boundaries & HyDE Query Synthesis</div>
-        <div class="step-item"><span class="step-icon">✓</span> 768-dim Vector Embeddings & Supabase pgvector Sync</div>
-        <div class="step-item"><span class="step-icon">✓</span> Auto-synthesis of Practice Quizzes (pracTQ Assessment Bank)</div>
+        <div class="step-item"><span class="step-icon">✓</span> Source Media Verified & Drive Stream Linked</div>
+        <div class="step-item"><span class="step-icon">✓</span> AES-128 Encrypted HLS Packaging (FFmpeg)</div>
+        <div class="step-item"><span class="step-icon">✓</span> Cloudflare R2 Edge Sync & LRU Hot Cache</div>
       </div>
 
       <div class="security-note">
@@ -179,24 +177,21 @@ class EmailNotifier:
 </html>"""
 
         # Plain text fallback
-        plain_text = f"""{cls.SYSTEM_NAME} - Automated AI Ingestion Notification
+        plain_text = f"""{cls.SYSTEM_NAME} - Video Streaming Ready Notification
 
 Hello Mentor,
 
-A new lecture video has been fully processed and indexed by the AI pipeline:
+A new lecture video has been packaged for AES-128 encrypted HLS streaming:
 
 Lecture Title: {title}
 Course: {course_name}
 Lesson ID: {lesson_id}
 Duration: {duration_label}
-Concept Chunks: {total_chunks}
 
 Completed Stages:
-[OK] 16kHz Audio Extraction (FFmpeg WAV)
-[OK] Deepgram Nova-2 Word-Level Diarization & Timestamps
-[OK] Gemini Semantic Concept Boundaries & HyDE Query Synthesis
-[OK] 768-dim Vector Embeddings & Supabase pgvector Sync
-[OK] Practice Quizzes (pracTQ Assessment Bank) Auto-synthesized
+[OK] Source Media Verified & Drive Stream Linked
+[OK] AES-128 Encrypted HLS Packaging (FFmpeg)
+[OK] Cloudflare R2 Edge Sync
 
 The lecture is live and accessible via secure encrypted streaming.
 Open in pracTQ Mentor Studio: {target_studio_url}

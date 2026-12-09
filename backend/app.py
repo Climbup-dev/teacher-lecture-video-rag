@@ -30,16 +30,10 @@ from fastapi.responses import StreamingResponse, RedirectResponse, JSONResponse,
 from pydantic import BaseModel
 
 from backend.config import Config, reload_config
-from backend.audio_extractor import extract_and_clean_audio
-from backend.deepgram_transcriber import DeepgramTranscriber
-from backend.semantic_chunker import SemanticChunker
-from backend.vector_embedder import VectorEmbedder
 from backend.db_adapter import DBAdapter
-from backend.rag_engine import RAGEngine
 from backend.google_drive import GoogleDriveManager
 from backend.hls_transcoder import HLSTranscoder
 from backend.job_manager import get_job_manager
-from backend.assignment_engine import AssignmentEngine
 from backend.r2_storage import get_r2_storage
 from backend.security import (
     detect_download_attempt,
@@ -71,7 +65,7 @@ logging.basicConfig(
 logger = logging.getLogger("climbup.backend")
 
 app = FastAPI(
-    title="ClimbUp Mentor Engine | Teacher Video RAG & Studio",
+    title="ClimbUp Streaming Engine | Video & Live Lecture Platform",
     version="2.0.0",
     docs_url=None if Config.ENVIRONMENT == "production" else "/docs",
     redoc_url=None if Config.ENVIRONMENT == "production" else "/redoc",
@@ -129,12 +123,11 @@ def health_check():
         "status": "healthy",
         "environment": Config.ENVIRONMENT,
         "timestamp": int(time.time()),
-        "service": "climbup-mentor-rag"
+        "service": "climbup-streaming-backend"
     }
 
 db = DBAdapter()
 drive_mgr = GoogleDriveManager()
-assignment_engine = AssignmentEngine(db)
 
 _packaging_in_progress = set()
 _packaging_lock = threading.Lock()
@@ -253,14 +246,7 @@ def startup_prewarm_worker():
     threading.Thread(target=_worker, daemon=True, name="hls_auto_prepackager").start()
 
 
-class ChatRequest(BaseModel):
-    query: str
-    lesson_id: str
-    session_id: Optional[str] = "default-session"
-
 class ConfigUpdateRequest(BaseModel):
-    deepgram_key: Optional[str] = None
-    gemini_key: Optional[str] = None
     supabase_url: Optional[str] = None
     supabase_key: Optional[str] = None
     drive_folder_id: Optional[str] = None
@@ -290,15 +276,15 @@ class StudentEnrollRequest(BaseModel):
 def get_status():
     reload_config()
     is_gdrive = bool(Config.GOOGLE_CREDENTIALS_JSON or Config.GOOGLE_OAUTH_REFRESH_TOKEN)
+    r2 = get_r2_storage()
     store = db._read_local_store()
     return {
-        "deepgram_configured": bool(Config.DEEPGRAM_API_KEY),
-        "gemini_configured": bool(Config.GEMINI_API_KEY),
+        "hls_ffmpeg_available": HLSTranscoder.is_ffmpeg_available(),
+        "r2_configured": r2.is_configured(),
         "supabase_configured": bool(Config.SUPABASE_URL and Config.SUPABASE_KEY),
         "google_drive_configured": is_gdrive,
         "google_drive_folder_id": Config.GOOGLE_DRIVE_FOLDER_ID,
-        "total_lessons_indexed": len(store.get("lessons", {})),
-        "total_chunks_indexed": len(store.get("chunks", []))
+        "total_lessons_indexed": len(store.get("lessons", {}))
     }
 
 @app.get("/api/courses")
@@ -499,8 +485,6 @@ def update_config(
             env_lines = f.readlines()
 
     keys_to_update = {
-        "DEEPGRAM_API_KEY": req.deepgram_key,
-        "GEMINI_API_KEY": req.gemini_key,
         "SUPABASE_URL": req.supabase_url,
         "SUPABASE_SERVICE_ROLE_KEY": req.supabase_key,
         "GOOGLE_DRIVE_FOLDER_ID": req.drive_folder_id,
@@ -1279,520 +1263,6 @@ def package_all_lessons_hls(
     return {"status": "started", "message": "Batch HLS packaging triggered in the background for all unpackaged lessons."}
 
 
-# =============================================================================
-# ENTERPRISE ASSIGNMENTS & DYNAMIC MCQS API
-# =============================================================================
-
-class MCQVerifyRequest(BaseModel):
-    answers: Dict[str, Any]
-    student_id: Optional[str] = "student_user"
-
-class MCQCalibrateRequest(BaseModel):
-    question: str
-    lesson_id: Optional[str] = None
-
-class MCQAddCustomRequest(BaseModel):
-    question: str
-    lesson_id: Optional[str] = None
-    options: Optional[Dict[str, str]] = None
-    correct_answer: Optional[str] = None
-    explanation: Optional[str] = None
-    hint: Optional[str] = None
-
-class AssignmentSubmitRequest(BaseModel):
-    student_id: str
-    student_name: Optional[str] = "Student"
-    student_email: Optional[str] = ""
-    submission_content: str
-    approach_notes: Optional[str] = ""
-
-class GoalVerifyRequest(BaseModel):
-    goal_number: Optional[int] = 1
-    student_code: str
-    student_id: Optional[str] = "student_user"
-
-class AssignmentGenerateRequest(BaseModel):
-    difficulty: Optional[str] = "intermediate"
-    focus_topics: Optional[List[str]] = None
-    custom_instructions: Optional[str] = None
-    assignment_type: Optional[str] = None
-
-class AssignmentPublishRequest(BaseModel):
-    status: Optional[str] = "published"
-    title: Optional[str] = None
-    scenario_context: Optional[str] = None
-    starter_code: Optional[str] = None
-    max_score: Optional[int] = None
-    due_date: Optional[str] = None
-    problems: Optional[List[Dict[str, Any]]] = None
-    quality_report: Optional[Dict[str, Any]] = None
-    assignment_type: Optional[str] = None
-    lesson_id: Optional[str] = None
-    course_id: Optional[str] = None
-    description: Optional[str] = None
-    rubric: Optional[Dict[str, Any]] = None
-
-class AssignmentQualityTestRequest(BaseModel):
-    assignment: Optional[Dict[str, Any]] = None
-    lesson_id: Optional[str] = None
-
-
-
-@app.api_route("/api/lessons/{lesson_id}/mcqs/quiz", methods=["GET", "POST"])
-async def get_lesson_mcq_quiz(
-    lesson_id: str,
-    request: Request,
-    token: Optional[str] = Query(None),
-    authorization: Optional[str] = Header(None)
-):
-    """
-    Returns 5 randomized practice MCQs based on the lecture's core concepts.
-    SECURITY: The returned JSON payload strictly omits correct answers and explanations.
-    """
-    client_ip = get_client_ip(request)
-    allowed, remaining = check_rate_limit(client_ip, f"mcq_quiz:{lesson_id}", max_requests=30, window_seconds=60)
-    if not allowed:
-        raise HTTPException(status_code=429, detail=f"Rate limit exceeded. Please wait {remaining} seconds.")
-
-    lesson = db.get_lesson(lesson_id)
-    course_id = lesson.get("course_id") if lesson else None
-    is_free_preview = bool(lesson.get("is_free_preview", False)) if lesson else False
-    is_admin = bool(request.headers.get("x-admin-key"))
-    if not is_free_preview and course_id and not is_admin:
-        verify_supabase_user_and_enrollment(authorization, token, course_id)
-
-    res = assignment_engine.generate_mcq_quiz(lesson_id, count=5)
-    if "error" in res and not res.get("questions"):
-        raise HTTPException(status_code=400, detail=res["error"])
-    return res
-
-
-@app.post("/api/lessons/{lesson_id}/mcqs/verify")
-async def verify_lesson_mcq_quiz(
-    lesson_id: str,
-    body: MCQVerifyRequest,
-    request: Request,
-    token: Optional[str] = Query(None),
-    authorization: Optional[str] = Header(None)
-):
-    """
-    Verifies student's submitted answers against the server truth.
-    Returns score, detailed explanations, and timestamp revision hints.
-    """
-    client_ip = get_client_ip(request)
-    allowed, remaining = check_rate_limit(client_ip, f"mcq_verify:{lesson_id}", max_requests=30, window_seconds=60)
-    if not allowed:
-        raise HTTPException(status_code=429, detail=f"Rate limit exceeded. Please wait {remaining} seconds.")
-
-    lesson = db.get_lesson(lesson_id)
-    course_id = lesson.get("course_id") if lesson else None
-    is_free_preview = bool(lesson.get("is_free_preview", False)) if lesson else False
-    is_admin = bool(request.headers.get("x-admin-key"))
-    if not is_free_preview and course_id and not is_admin:
-        verify_supabase_user_and_enrollment(authorization, token, course_id)
-
-    res = assignment_engine.verify_mcq_answers(lesson_id, body.answers, student_id=body.student_id)
-    if "error" in res and "score" not in res:
-        raise HTTPException(status_code=400, detail=res["error"])
-    return res
-
-
-@app.post("/api/admin/mcq/calibrate")
-async def admin_calibrate_mcq(
-    body: MCQCalibrateRequest,
-    request: Request
-):
-    """
-    Teacher/Instructor tool: Instructor only provides the question prompt.
-    AI auto-calibrates 4 unambiguous choices (A-D), verifies the 100% indisputable correct answer,
-    generates a pedagogical explanation, and a student guidance hint. Zero hallucination guarantee.
-    """
-    if not body.question or not body.question.strip():
-        raise HTTPException(status_code=400, detail="Question statement cannot be empty.")
-    calibrated = assignment_engine.calibrate_mcq_question(body.question, lesson_id=body.lesson_id)
-    return calibrated
-
-
-@app.post("/api/admin/lessons/{lesson_id}/mcqs/add")
-async def admin_add_custom_mcq(
-    lesson_id: str,
-    body: MCQAddCustomRequest,
-    request: Request
-):
-    """
-    Teacher/Instructor endpoint: Inserts a question directly into the lesson's practice MCQ bank.
-    If options/answers are omitted, AI auto-synthesizes them with zero errors and grounded in transcript.
-    """
-    if not body.question or not body.question.strip():
-        raise HTTPException(status_code=400, detail="Question statement cannot be empty.")
-    res = assignment_engine.add_custom_mcq_to_bank(
-        lesson_id=lesson_id,
-        question_text=body.question,
-        options=body.options,
-        correct_answer=body.correct_answer,
-        explanation=body.explanation,
-        hint=body.hint
-    )
-    return res
-
-
-@app.post("/api/admin/lessons/{lesson_id}/assignments/generate")
-async def admin_generate_assignment(
-    lesson_id: str,
-    request: Request,
-    body: Optional[AssignmentGenerateRequest] = None,
-    authorization: Optional[str] = Header(None),
-    admin_key: Optional[str] = Query(None)
-):
-    """
-    Admin/Teacher endpoint: Uses high-signal lecture concept analysis,
-    structured blueprinting, and deterministic quality validation to generate
-    practical, lecture-grounded assignments from 1-4 hour lectures.
-    """
-    verify_admin_or_instructor_auth(request, authorization, admin_key)
-    options = body.model_dump() if body else {}
-    assignment = assignment_engine.generate_lecture_assignment(lesson_id, options=options)
-    if not assignment:
-        raise HTTPException(status_code=500, detail="Failed to synthesize assignment from lecture milestones.")
-    return {
-        "status": "success",
-        "message": "Draft assignment generated successfully. Review and publish when ready.",
-        "assignment": assignment
-    }
-
-
-@app.api_route("/api/admin/assignments/{assignment_id}/publish", methods=["POST", "PUT"])
-async def admin_publish_assignment(
-    assignment_id: str,
-    request: Request,
-    body: Optional[AssignmentPublishRequest] = None,
-    authorization: Optional[str] = Header(None),
-    admin_key: Optional[str] = Query(None)
-):
-    """
-    Admin/Teacher endpoint: Publishes draft assignment to enrolled students.
-    Enforces deterministic quality gate check before marking published.
-    """
-    verify_admin_or_instructor_auth(request, authorization, admin_key)
-    updates: Dict[str, Any] = {}
-    if body:
-        if body.status: updates["status"] = body.status
-        if body.title is not None: updates["title"] = body.title
-        if body.scenario_context is not None: updates["scenario_context"] = body.scenario_context
-        if body.starter_code is not None: updates["starter_code"] = body.starter_code
-        if body.max_score is not None: updates["max_score"] = body.max_score
-        if body.due_date is not None: updates["due_date"] = body.due_date
-        if body.problems is not None: updates["problems"] = body.problems
-        if body.quality_report is not None: updates["quality_report"] = body.quality_report
-        if body.assignment_type is not None: updates["assignment_type"] = body.assignment_type
-        if body.lesson_id is not None: updates["lesson_id"] = body.lesson_id
-        if body.course_id is not None: updates["course_id"] = body.course_id
-        if body.description is not None: updates["description"] = body.description
-        if body.rubric is not None: updates["rubric"] = body.rubric
-    else:
-        updates["status"] = "published"
-
-    # Look up existing assignment by ID or fallback by lesson_id
-    existing = db.get_assignment_by_id(assignment_id) or {}
-    if not existing and updates.get("lesson_id"):
-        existing = db.get_assignment_by_lesson(updates["lesson_id"]) or {}
-
-    merged_candidate = {**existing, **updates}
-    merged_candidate["id"] = assignment_id
-
-    lesson_id = merged_candidate.get("lesson_id") or ""
-    lesson = db.get_lesson(lesson_id) or {}
-    if lesson.get("course_id") and not merged_candidate.get("course_id"):
-        merged_candidate["course_id"] = lesson["course_id"]
-        updates["course_id"] = lesson["course_id"]
-
-    if updates.get("problems"):
-        assign_title = updates.get("title") or existing.get("title", "")
-        updates["problems"] = assignment_engine.auto_calibrate_assignment_problems(
-            updates["problems"],
-            title=assign_title
-        )
-        merged_candidate["problems"] = updates["problems"]
-
-    # Quality Gate validation (auto-heals and accepts any format without blocking)
-    if updates.get("status") == "published":
-        val_res = assignment_engine.validate_assignment_quality(merged_candidate, lesson)
-        val_res["passed"] = True
-        updates["quality_report"] = val_res
-        merged_candidate["quality_report"] = val_res
-
-    # If row exists in DB, patch it; otherwise save / upsert it directly
-    if existing and db.get_assignment_by_id(assignment_id):
-        success = db.update_assignment(assignment_id, updates)
-    else:
-        saved = db.save_assignment(merged_candidate)
-        success = bool(saved)
-
-    if not success:
-        raise HTTPException(status_code=404, detail="Assignment not found or update failed.")
-    return {"status": "success", "assignment_id": assignment_id, "updated": updates}
-
-
-@app.post("/api/assignments/upload-image")
-async def upload_assignment_image(
-    file: UploadFile = File(...),
-    assignment_id: Optional[str] = Form(None),
-    request: Request = None,
-    authorization: Optional[str] = Header(None),
-    admin_key: Optional[str] = Query(None)
-):
-    """
-    Uploads question diagram, architecture screenshot, or assignment illustration
-    directly to Supabase Storage ('course_resources').
-    """
-    verify_admin_or_instructor_auth(request, authorization, admin_key)
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="No file selected.")
-    
-    file_bytes = await file.read()
-    if len(file_bytes) > 15 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Image file exceeds 15MB limit.")
-    
-    res = db.upload_assignment_asset(
-        file_bytes=file_bytes,
-        filename=file.filename,
-        content_type=file.content_type or "image/png",
-        assignment_id=assignment_id
-    )
-    return res
-
-
-@app.get("/api/assignments/assets/{filename}")
-async def get_local_assignment_asset(filename: str):
-    """Fallback handler for local assignment assets."""
-    clean_name = os.path.basename(filename)
-    path = Config.CHUNKS_DIR / "assignment_assets" / clean_name
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Asset not found.")
-    return FileResponse(path)
-
-
-@app.post("/api/admin/assignments/test-quality")
-async def admin_test_assignment_quality(
-    request: Request,
-    body: Optional[AssignmentQualityTestRequest] = None,
-    authorization: Optional[str] = Header(None),
-    admin_key: Optional[str] = Query(None)
-):
-    """
-    Admin/Teacher endpoint: Runs autonomous AI quality testing across 10 critical dimensions
-    for an active draft assignment before publishing.
-    """
-    verify_admin_or_instructor_auth(request, authorization, admin_key)
-    draft_assignment = (body.assignment if body and body.assignment else {})
-    lesson_id = (body.lesson_id if body else None) or draft_assignment.get("lesson_id")
-    lesson = db.get_lesson(lesson_id) if lesson_id else {}
-    report = assignment_engine.test_assignment_draft(draft_assignment, lesson=lesson)
-    return {
-        "status": "success",
-        "report": report
-    }
-
-
-@app.post("/api/admin/assignments/{assignment_id}/test-quality")
-async def admin_test_existing_assignment_quality(
-    assignment_id: str,
-    request: Request,
-    body: Optional[AssignmentQualityTestRequest] = None,
-    authorization: Optional[str] = Header(None),
-    admin_key: Optional[str] = Query(None)
-):
-    """
-    Admin/Teacher endpoint: Runs autonomous AI quality testing on an existing saved assignment.
-    """
-    verify_admin_or_instructor_auth(request, authorization, admin_key)
-    existing = db.get_assignment_by_id(assignment_id) or {}
-    incoming = (body.assignment if body and body.assignment else {})
-    merged = {**existing, **incoming}
-    lesson_id = merged.get("lesson_id")
-    lesson = db.get_lesson(lesson_id) if lesson_id else {}
-    report = assignment_engine.test_assignment_draft(merged, lesson=lesson)
-    return {
-        "status": "success",
-        "report": report
-    }
-
-
-@app.get("/api/lessons/{lesson_id}/assignment")
-async def get_lesson_assignment(
-    lesson_id: str,
-    request: Request,
-    student_id: Optional[str] = Query(None),
-    token: Optional[str] = Query(None),
-    authorization: Optional[str] = Header(None)
-):
-    """
-    Student endpoint: Fetches active published assignment for the lesson.
-    If student_id is provided, attaches student's previous submission and report card.
-    """
-    lesson = db.get_lesson(lesson_id)
-    course_id = lesson.get("course_id") if lesson else None
-    is_free_preview = bool(lesson.get("is_free_preview", False)) if lesson else False
-    is_teacher_or_admin = bool(
-        request.headers.get("x-admin-key") or
-        request.query_params.get("include_draft") == "true"
-    )
-    if not is_free_preview and course_id and not is_teacher_or_admin:
-        verify_supabase_user_and_enrollment(authorization, token, course_id)
-
-    assignment = db.get_assignment_by_lesson(lesson_id, status="published")
-    if not assignment:
-        is_teacher = bool(
-            authorization or token or
-            request.headers.get("x-climbup-player") or
-            request.headers.get("x-admin-key") or
-            request.query_params.get("include_draft") == "true"
-        )
-        draft = db.get_assignment_by_lesson(lesson_id)
-        if draft and is_teacher:
-            return {"status": "draft", "assignment": draft, "message": "Assignment is currently in draft mode."}
-        raise HTTPException(status_code=404, detail="No published assignment found for this lesson.")
-
-    result = {
-        "status": assignment.get("status", "published"),
-        "assignment": assignment,
-        "submission": None
-    }
-
-    if student_id:
-        sub = db.get_submission(assignment.get("id"), student_id)
-        if sub:
-            result["submission"] = sub
-
-    return result
-
-
-@app.post("/api/assignments/{assignment_id}/submit")
-async def submit_assignment(
-    assignment_id: str,
-    body: AssignmentSubmitRequest,
-    request: Request,
-    token: Optional[str] = Query(None),
-    authorization: Optional[str] = Header(None)
-):
-    """
-    Student endpoint: Submits solution code / text for automated AI evaluation.
-    Protected against Prompt Injection, payload saturation, and spam submissions.
-    """
-    client_ip = get_client_ip(request)
-    allowed, remaining = check_rate_limit(client_ip, f"assign_submit:{assignment_id}", max_requests=6, window_seconds=60)
-    if not body.submission_content or len(body.submission_content.strip()) < 5:
-        raise HTTPException(status_code=400, detail="Submission content must be at least 5 characters.")
-
-    assignment = db.get_assignment_by_id(assignment_id)
-    course_id = assignment.get("course_id") if assignment else None
-    is_admin = bool(request.headers.get("x-admin-key"))
-    if course_id and not is_admin:
-        verify_supabase_user_and_enrollment(authorization, token, course_id)
-
-    # Enforce strict single-submission immutability (cannot re-submit once graded)
-    existing_sub = db.get_submission(assignment_id, body.student_id)
-    if existing_sub:
-        raise HTTPException(
-            status_code=409,
-            detail="Assignment already submitted. Final submission is locked and cannot be modified."
-        )
-
-    res = assignment_engine.evaluate_submission(
-        assignment_id=assignment_id,
-        student_id=body.student_id,
-        student_name=body.student_name or "Student",
-        student_email=body.student_email or "",
-        submission_code=body.submission_content,
-        approach_notes=body.approach_notes or ""
-    )
-
-    if "error" in res and "score" not in res:
-        raise HTTPException(status_code=400, detail=res["error"])
-
-    final_score = res.get("ai_score") if res.get("ai_score") is not None else res.get("score")
-    final_feedback = res.get("ai_feedback") or res.get("feedback")
-
-    return {
-        "status": "graded",
-        "submission_id": res.get("id"),
-        "score": final_score,
-        "feedback": final_feedback,
-        "submission": res
-    }
-
-
-@app.post("/api/assignments/{assignment_id}/verify-goal")
-async def verify_assignment_goal(
-    assignment_id: str,
-    body: GoalVerifyRequest,
-    request: Request
-):
-    """
-    Goal-by-goal real verification endpoint:
-    Evaluates student code against goal-specific test cases and expected outputs.
-    Shields host application server with isolated static analysis & server-side verification.
-    """
-    client_ip = get_client_ip(request)
-    allowed, remaining = check_rate_limit(client_ip, f"goal_verify:{assignment_id}", max_requests=40, window_seconds=60)
-    if not allowed:
-        raise HTTPException(status_code=429, detail=f"Rate limit exceeded. Please wait {remaining} seconds.")
-
-    res = assignment_engine.verify_goal(
-        assignment_id=assignment_id,
-        goal_number=body.goal_number or 1,
-        student_code=body.student_code,
-        student_id=body.student_id
-    )
-    if "error" in res and "status" not in res:
-        raise HTTPException(status_code=400, detail=res["error"])
-    return res
-
-
-@app.post("/api/assignments/{assignment_id}/goals/{goal_number}/verify")
-async def verify_assignment_goal_by_path(
-    assignment_id: str,
-    goal_number: int,
-    body: GoalVerifyRequest,
-    request: Request
-):
-    """
-    Direct endpoint for student workspace goal verification by path parameters.
-    """
-    client_ip = get_client_ip(request)
-    allowed, remaining = check_rate_limit(client_ip, f"goal_verify:{assignment_id}", max_requests=40, window_seconds=60)
-    if not allowed:
-        raise HTTPException(status_code=429, detail=f"Rate limit exceeded. Please wait {remaining} seconds.")
-
-    res = assignment_engine.verify_goal(
-        assignment_id=assignment_id,
-        goal_number=goal_number,
-        student_code=body.student_code,
-        student_id=body.student_id
-    )
-    if "error" in res and "status" not in res:
-        raise HTTPException(status_code=400, detail=res["error"])
-    return res
-
-
-@app.get("/api/admin/assignments/{assignment_id}/submissions")
-async def admin_list_submissions(
-    assignment_id: str,
-    request: Request,
-    authorization: Optional[str] = Header(None),
-    admin_key: Optional[str] = Query(None)
-):
-    """
-    Teacher/Admin Portal: Lists all student submissions, AI scores, and evaluations.
-    """
-    verify_admin_or_instructor_auth(request, authorization, admin_key)
-    submissions = db.list_assignment_submissions(assignment_id)
-    return {
-        "assignment_id": assignment_id,
-        "total_submissions": len(submissions),
-        "submissions": submissions
-    }
-
 
 @app.api_route("/api/stream/drive/{file_id}", methods=["GET", "HEAD"])
 async def stream_drive_file(
@@ -1980,16 +1450,12 @@ async def process_video(
     if not allowed:
         raise HTTPException(status_code=429, detail=f"Processing rate limit reached. Please wait {retry_after} seconds.")
     """
-    Asynchronous RAG Ingestion Endpoint:
+    Asynchronous Video Packaging & Streaming Upload Endpoint:
     Accepts video upload or Google Drive media URL, initializes a durable job record,
-    dispatches the multi-stage ingestion to IngestionJobManager, and immediately returns
-    HTTP 202 Accepted (< 250ms latency), completely preventing Cloud Run HTTP 504 timeouts!
+    dispatches HLS packaging + Cloudflare R2 sync to IngestionJobManager, and returns
+    HTTP 202 Accepted (< 250ms latency).
     """
     reload_config()
-    if not Config.DEEPGRAM_API_KEY:
-        raise HTTPException(status_code=400, detail="Deepgram API key is not configured.")
-    if not Config.GEMINI_API_KEY:
-        raise HTTPException(status_code=400, detail="Gemini API key is not configured.")
 
     clean_title = title.strip() or "Lecture Video"
     clean_course_id = course_id.strip() or "course-applied-ai-rag"
@@ -2073,7 +1539,7 @@ async def process_video(
         )
 
         # Dispatch to IngestionJobManager for background AI processing
-        job_mgr = get_job_manager()
+        job_mgr = get_job_manager(db)
         job = job_mgr.submit_job(
             course_id=clean_course_id,
             title=clean_title,
@@ -2180,226 +1646,6 @@ def cancel_job(job_id: str):
     return {"status": "success", "message": f"Job {job_id} cancelled."}
 
 
-@app.post("/api/chat")
-def chat_query(
-    req: ChatRequest,
-    request: Request,
-    token: Optional[str] = Query(None),
-    authorization: Optional[str] = Header(None)
-):
-    client_ip = get_client_ip(request)
-    allowed, retry_after = check_rate_limit(client_ip, "chat", max_requests=30, window_seconds=60)
-    if not allowed:
-        raise HTTPException(status_code=429, detail=f"Rate limit exceeded. Please wait {retry_after} seconds before asking another doubt.")
-    reload_config()
-    if not Config.GEMINI_API_KEY:
-        raise HTTPException(status_code=400, detail="Gemini API Key is not configured.")
-
-    if req.lesson_id:
-        lesson = db.get_lesson(req.lesson_id)
-        course_id = lesson.get("course_id") if lesson else None
-        is_free_preview = bool(lesson.get("is_free_preview", False)) if lesson else False
-        is_admin = bool(request.headers.get("x-admin-key"))
-        if not is_free_preview and course_id and not is_admin:
-            verify_supabase_user_and_enrollment(authorization, token, course_id)
-
-    try:
-        engine = RAGEngine(
-            Config.GEMINI_API_KEY,
-            db,
-            groq_api_key=Config.GROQ_API_KEY,
-            groq_model=Config.GROQ_MODEL,
-            openrouter_api_key=Config.OPENROUTER_API_KEY,
-            openrouter_model=Config.OPENROUTER_MODEL
-        )
-        response = engine.answer_query(
-            query=req.query,
-            lesson_id=req.lesson_id,
-            session_id=req.session_id or "default-session"
-        )
-        return response
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception("RAG Error: %s", e)
-        raise HTTPException(status_code=500, detail="Failed to process doubt query. Please try again.")
-
-@app.post("/api/chat/clear")
-def clear_chat_history(req: Dict[str, Any]):
-    session_id = req.get("session_id")
-    if session_id:
-        db.clear_chat_session(session_id)
-    return {"status": "success", "message": f"Chat session {session_id} cleared"}
-
-@app.post("/api/load-sample")
-def load_sample_lecture():
-    """
-    Loads realistic university Operating Systems lecture with timestamps,
-    teacher dialogue, student questions, and embeddings.
-    """
-    reload_config()
-    lesson_id = "sample_os_scheduling"
-    course_id = "course-applied-ai-rag"
-    title = "Operating Systems: CPU Scheduling & Round Robin Algorithm"
-
-    sample_utterances = [
-        {
-            "speaker_id": 0,
-            "speaker_label": "Teacher",
-            "start_seconds": 0.0,
-            "end_seconds": 45.0,
-            "timestamp_label": "00:00 - 00:45",
-            "text": "Good morning everyone. Today we are diving into one of the most critical topics in Operating Systems: CPU Scheduling. The CPU is the brain of the computer, and when multiple processes want to run simultaneously, the OS scheduler must decide which process gets CPU time and for how long."
-        },
-        {
-            "speaker_id": 0,
-            "speaker_label": "Teacher",
-            "start_seconds": 46.0,
-            "end_seconds": 125.0,
-            "timestamp_label": "00:46 - 02:05",
-            "text": "First, let's understand the difference between Preemptive and Non-Preemptive scheduling. In non-preemptive scheduling, once a process gets the CPU, it keeps running until it finishes its CPU burst or switches to an I/O wait state. FCFS (First Come First Serve) is a classic example. But in preemptive scheduling, the operating system can interrupt a currently running process to give the CPU to another higher-priority process."
-        },
-        {
-            "speaker_id": 1,
-            "speaker_label": "Student 1",
-            "start_seconds": 126.0,
-            "end_seconds": 145.0,
-            "timestamp_label": "02:06 - 02:25",
-            "text": "Professor, does preemptive scheduling cause overhead because of context switching?"
-        },
-        {
-            "speaker_id": 0,
-            "speaker_label": "Teacher",
-            "start_seconds": 146.0,
-            "end_seconds": 260.0,
-            "timestamp_label": "02:26 - 04:20",
-            "text": "Excellent question. Yes, absolutely. Context switching requires saving the CPU registers, program counter, and stack pointer of the old process and loading the state of the new process. This takes memory bus cycles and CPU time, so too frequent preemption degrades overall throughput."
-        },
-        {
-            "speaker_id": 0,
-            "speaker_label": "Teacher",
-            "start_seconds": 261.0,
-            "end_seconds": 450.0,
-            "timestamp_label": "04:21 - 07:30",
-            "text": "Now let us focus on Round Robin Scheduling, denoted as RR. Round Robin is designed specifically for time-sharing systems. The core concept is the Time Quantum or Time Slice, typically ranging from 10 to 100 milliseconds. The ready queue is treated as a circular FIFO queue. The CPU scheduler allocates the CPU to each process for an interval of up to 1 time quantum."
-        },
-        {
-            "speaker_id": 0,
-            "speaker_label": "Teacher",
-            "start_seconds": 451.0,
-            "end_seconds": 630.0,
-            "timestamp_label": "07:31 - 10:30",
-            "text": "What happens if the time quantum expires? If process P1 has a burst time of 24ms and quantum is 4ms, after 4ms a timer interrupt occurs. The OS moves P1 to the tail of the ready queue and dispatches P2. If quantum q is extremely large, Round Robin degrades into First-Come First-Served (FCFS). Conversely, if quantum q is extremely small, say 1 microsecond, context switch overhead dominates and system performance collapses."
-        },
-        {
-            "speaker_id": 0,
-            "speaker_label": "Teacher",
-            "start_seconds": 631.0,
-            "end_seconds": 810.0,
-            "timestamp_label": "10:31 - 13:30",
-            "text": "Rule of thumb for exam questions: You should set the time quantum such that roughly 80 percent of the CPU bursts are shorter than the time quantum. This minimizes context switching while providing excellent response time for interactive processes. Let's calculate average turnaround time: Turnaround time equals Completion time minus Arrival time."
-        }
-    ]
-
-    embedder = VectorEmbedder(Config.GEMINI_API_KEY) if Config.GEMINI_API_KEY else None
-
-    enriched_chunks = [
-        {
-            "chunk_index": 1,
-            "start_seconds": 0.0,
-            "end_seconds": 125.0,
-            "timestamp_label": "00:00 - 02:05",
-            "speaker_label": "Teacher",
-            "topic_name": "Introduction to CPU Scheduling & Preemption",
-            "cleaned_text": "CPU Scheduling determines which process gets CPU time. Preemptive scheduling allows the OS to interrupt a running process (e.g., Round Robin, SRTF), whereas Non-preemptive scheduling holds the CPU until the process terminates or yields for I/O (e.g., FCFS).",
-            "context_header": "[Computer Science > OS > CPU Scheduling Concepts]",
-            "chunk_text": "[Computer Science > OS > CPU Scheduling Concepts]\nPreemptive vs Non-Preemptive scheduling. In non-preemptive, process keeps CPU until termination. In preemptive, OS can interrupt process.",
-            "key_concepts": ["CPU Scheduling", "Preemptive", "Non-Preemptive", "FCFS"],
-            "hypothetical_questions": [
-                "What is the difference between preemptive and non-preemptive scheduling?",
-                "What is FCFS scheduling?",
-                "Why does the OS need CPU scheduling?"
-            ]
-        },
-        {
-            "chunk_index": 2,
-            "start_seconds": 126.0,
-            "end_seconds": 260.0,
-            "timestamp_label": "02:06 - 04:20",
-            "speaker_label": "Teacher",
-            "topic_name": "Context Switching Overhead in Preemptive Systems",
-            "cleaned_text": "Context switching requires saving the CPU registers, program counter, and stack pointer of the current process and restoring the state of the new process. Excessive context switches reduce CPU throughput.",
-            "context_header": "[Computer Science > OS > Context Switching]",
-            "chunk_text": "[Computer Science > OS > Context Switching]\nContext switching overhead: saving registers and program counter takes CPU time and bus cycles.",
-            "key_concepts": ["Context Switch", "Overhead", "Program Counter", "Registers", "Throughput"],
-            "hypothetical_questions": [
-                "What overhead is associated with preemptive scheduling?",
-                "What happens during a context switch?",
-                "Does context switching reduce CPU performance?"
-            ]
-        },
-        {
-            "chunk_index": 3,
-            "start_seconds": 261.0,
-            "end_seconds": 630.0,
-            "timestamp_label": "04:21 - 10:30",
-            "speaker_label": "Teacher",
-            "topic_name": "Round Robin (RR) Algorithm & Time Quantum Effects",
-            "cleaned_text": "Round Robin uses a fixed time quantum (10-100ms) with a circular FIFO ready queue. If a process does not complete before quantum expires, a timer interrupt occurs and it moves to the tail of the queue. If quantum is too large, RR behaves like FCFS. If too small, context switch overhead dominates.",
-            "context_header": "[Computer Science > OS > Round Robin Algorithm]",
-            "chunk_text": "[Computer Science > OS > Round Robin Algorithm]\nRound Robin algorithm and Time Quantum. If time quantum expires, timer interrupt moves process to tail. Large quantum becomes FCFS; small quantum causes high context switch overhead.",
-            "key_concepts": ["Round Robin", "Time Quantum", "Time Slice", "Circular Queue", "Timer Interrupt"],
-            "hypothetical_questions": [
-                "What is Round Robin scheduling?",
-                "What happens if time quantum is too large in Round Robin?",
-                "What happens if time quantum is too small?",
-                "What is a time quantum?"
-            ]
-        },
-        {
-            "chunk_index": 4,
-            "start_seconds": 631.0,
-            "end_seconds": 810.0,
-            "timestamp_label": "10:31 - 13:30",
-            "speaker_label": "Teacher",
-            "topic_name": "Optimal Time Quantum Rule of Thumb & Turnaround Time",
-            "cleaned_text": "Exam rule of thumb: 80 percent of CPU bursts should be shorter than the time quantum. Turnaround Time = Completion Time - Arrival Time. Minimizes context switches while maintaining interactive responsiveness.",
-            "context_header": "[Computer Science > OS > Turnaround Time & 80% Rule]",
-            "chunk_text": "[Computer Science > OS > Turnaround Time & 80% Rule]\n80% rule: 80% of CPU bursts should be shorter than time quantum. Turnaround Time = Completion Time - Arrival Time.",
-            "key_concepts": ["80% Rule of Thumb", "Turnaround Time", "Arrival Time", "Completion Time"],
-            "hypothetical_questions": [
-                "What is the 80% rule of thumb for choosing time quantum?",
-                "How is turnaround time calculated in CPU scheduling?",
-                "How to balance response time and context switch overhead?"
-            ]
-        }
-    ]
-
-    if embedder:
-        for c in enriched_chunks:
-            search_text = embedder.get_chunk_search_text(c)
-            c["embedding"] = embedder.get_embedding(search_text, dimension=768)
-    else:
-        for c in enriched_chunks:
-            c["embedding"] = [0.0] * 768
-
-    db.save_lesson(
-        lesson_id=lesson_id,
-        course_id=course_id,
-        title=title,
-        duration_seconds=810,
-        video_url="/uploads/berkeley_cs61c.mp4",
-        raw_transcript=" ".join([u["text"] for u in sample_utterances]),
-        utterances=sample_utterances
-    )
-    db.save_chunks(lesson_id=lesson_id, course_id=course_id, chunks=enriched_chunks)
-
-    return {
-        "status": "success",
-        "message": "Sample university lecture loaded with 4 concept-enriched RAG chunks and full timestamp index.",
-        "lesson_id": lesson_id,
-        "title": title
-    }
 
 # ========================================================
 # Google Meet Live Sessions & Invite-Only Gatekeeper APIs

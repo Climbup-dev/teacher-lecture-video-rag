@@ -30,15 +30,14 @@ class TestBackendProductionSuite(unittest.TestCase):
         self.assertIn("x-response-time", headers)
 
     def test_03_api_status_endpoint(self):
-        """Verifies server status and external dependency readiness."""
+        """Verifies server status and streaming dependency readiness."""
         res = self.client.get("/api/status")
         self.assertEqual(res.status_code, 200)
         data = res.json()
-        self.assertIn("deepgram_configured", data)
-        self.assertIn("gemini_configured", data)
+        self.assertIn("hls_ffmpeg_available", data)
+        self.assertIn("r2_configured", data)
         self.assertIn("supabase_configured", data)
         self.assertIn("total_lessons_indexed", data)
-        self.assertIn("total_chunks_indexed", data)
 
     def test_04_courses_endpoint_validation(self):
         """Verifies course listing and validation against empty titles."""
@@ -92,19 +91,19 @@ class TestBackendProductionSuite(unittest.TestCase):
         try:
             # When READONLY_CONFIG is True, must return 403 Forbidden
             Config.READONLY_CONFIG = True
-            res = self.client.post("/api/update-config", json={"gemini_key": "dummy"})
+            res = self.client.post("/api/update-config", json={"drive_folder_id": "dummy"})
             self.assertEqual(res.status_code, 403)
 
             # When ADMIN_API_KEY is required but missing/invalid, must return 401
             Config.READONLY_CONFIG = False
             Config.ADMIN_API_KEY = "super_secret_admin_token"
-            unauth_res = self.client.post("/api/update-config", json={"gemini_key": "dummy"})
+            unauth_res = self.client.post("/api/update-config", json={"drive_folder_id": "dummy"})
             self.assertEqual(unauth_res.status_code, 401)
 
             bad_key_res = self.client.post(
                 "/api/update-config",
                 headers={"X-Admin-Key": "wrong_key"},
-                json={"gemini_key": "dummy"}
+                json={"drive_folder_id": "dummy"}
             )
             self.assertEqual(bad_key_res.status_code, 401)
         finally:
@@ -124,29 +123,6 @@ class TestBackendProductionSuite(unittest.TestCase):
         """Verifies that non-existent or path traversal streams return 404 / 400 cleanly."""
         res = self.client.get("/api/lessons/invalid_id/stream")
         self.assertEqual(res.status_code, 404)
-
-    def test_10_rag_chat_flow(self):
-        """Verifies RAG chat endpoint rejects empty/unconfigured or returns response."""
-        res = self.client.post("/api/chat", json={
-            "query": "What is the CPU burst time trade-off in Round Robin?",
-            "lesson_id": "sample_os_scheduling",
-            "session_id": "test-session-123"
-        })
-        # If Gemini key is set, returns 200, otherwise 400
-        if Config.GEMINI_API_KEY:
-            self.assertEqual(res.status_code, 200)
-            data = res.json()
-            self.assertIn("answer", data)
-            self.assertIn("retrieved_evidence", data)
-            self.assertIn("video_timestamps", data)
-        else:
-            self.assertEqual(res.status_code, 400)
-
-    def test_11_chat_clear_endpoint(self):
-        """Verifies clearing chat history."""
-        res = self.client.post("/api/chat/clear", json={"session_id": "test-session-123"})
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json().get("status"), "success")
 
 if __name__ == "__main__":
     unittest.main()

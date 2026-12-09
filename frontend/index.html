@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ClimbUp Mentor Studio | University Lecture Video RAG & Course Operations</title>
-  <meta name="description" content="All-in-one ClimbUp Mentor Studio for university course management, video lecture ingestion with Deepgram Nova-2, concept-boundary RAG, and notes/assignments hub.">
+  <title>ClimbUp Mentor Studio | Video Streaming & Live Classes</title>
+  <meta name="description" content="ClimbUp Mentor Studio for course management, encrypted HLS video streaming, Cloudflare R2 delivery, and live classes.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -84,7 +84,7 @@
         </div>
         <div class="logo-text">
           <h1>ClimbUP <span class="badge-pro">TEACHER HUB</span></h1>
-          <p class="tagline">Courses &bull; Videos &bull; Notes & Assignments &bull; AI Doubt Solver</p>
+          <p class="tagline">Courses &bull; Encrypted Video Streaming &bull; Live Classes &bull; Resources</p>
         </div>
       </div>
 
@@ -129,7 +129,7 @@
         <button class="btn btn-sm btn-logout" id="btn-admin-logout" style="display: none;" title="Exit Studio & Lock Screen">
           Lock Studio
         </button>
-        <button class="btn btn-icon" id="btn-settings" title="Settings & AI Keys">
+        <button class="btn btn-icon" id="btn-settings" title="Infrastructure Settings">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -148,7 +148,7 @@
         <div class="view-header">
           <div>
             <h2 class="view-title">My Courses</h2>
-            <p class="view-subtitle">Create courses, upload lecture videos, and attach notes & assignments.</p>
+            <p class="view-subtitle">Create courses, upload lecture videos, and attach notes & resources.</p>
           </div>
           <div class="view-actions">
             <button class="btn btn-primary" id="btn-show-create-course">
@@ -181,14 +181,14 @@
             <div class="kpi-icon emerald">📝</div>
             <div class="kpi-data">
               <span class="kpi-number" id="kpi-total-resources">0</span>
-              <span class="kpi-label">Notes & Assignments</span>
+              <span class="kpi-label">Course Resources</span>
             </div>
           </div>
           <div class="kpi-card glass-panel">
-            <div class="kpi-icon amber">💡</div>
+            <div class="kpi-icon amber">⚡</div>
             <div class="kpi-data">
-              <span class="kpi-number" id="kpi-total-chunks">0</span>
-              <span class="kpi-label">Topics Ready for AI</span>
+              <span class="kpi-number" id="kpi-total-chunks">HLS</span>
+              <span class="kpi-label">AES-128 Stream Engine</span>
             </div>
           </div>
         </div>
@@ -599,12 +599,9 @@
                 </p>
               </div>
               <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                <button class="btn btn-primary" id="btn-open-ai-assignment-generator" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); font-weight: 700;">
-                  ⚡ Dual-AI Assignment Studio
-                </button>
                 <button class="btn btn-secondary" id="btn-add-course-level-material">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
-                  + Upload Document / Assignment
+                  + Upload Document / Resource
                 </button>
               </div>
             </div>
@@ -694,12 +691,11 @@
       </section>
 
       <!-- ========================================== -->
-      <!-- TAB 4: INTERACTIVE LECTURE STUDIO & AI     -->
+      <!-- TAB 4: LECTURE STREAMING & MATERIALS       -->
       <!-- ========================================== -->
       <section class="view-panel" id="view-lecture-studio">
-        <div class="studio-layout">
+        <div class="studio-layout" style="grid-template-columns: 1fr;">
           
-          <!-- Left Column: Video Stage & Diarized Speech / Chunks -->
           <div class="studio-left">
             <!-- Studio Breadcrumb -->
             <div class="breadcrumb-nav" style="margin-bottom: 14px;">
@@ -721,130 +717,35 @@
               <h2 class="lecture-title-inline" id="lecture-title">Select a Lecture</h2>
             </div>
 
-            <!-- Studio Subtabs: Diarized Speech, Chunks & HyDE, Notes & Formulas -->
+            <!-- Studio Subtabs: Lecture Notes & Resources -->
             <div class="studio-subtabs-card glass-panel">
               <div class="subtabs-header">
-                <button class="subtab-btn active" data-subtab="diarized-speech">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
-                  Diarized Speech (<span id="utt-count">0</span>)
-                </button>
-                <button class="subtab-btn" data-subtab="semantic-chunks">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
-                  Semantic Chunks & HyDE (<span id="chunk-count">0</span>)
-                </button>
-                <button class="subtab-btn" data-subtab="formulas-summary">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
-                  Summary & Equations
-                </button>
-                <button class="subtab-btn" data-subtab="lecture-materials">
+                <button class="subtab-btn active" data-subtab="lecture-materials">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
-                  Notes & Assignments (<span id="studio-mat-count">0</span>)
+                  Notes & Resources (<span id="studio-mat-count">0</span>)
                 </button>
               </div>
 
-              <!-- Subtab 1: Diarized Speech Stream -->
-              <div class="subtab-content active" id="subtab-diarized-speech">
-                <div class="utterances-stream" id="utterances-container">
-                  <div class="empty-state">Select a lecture to view spoken utterances.</div>
-                </div>
-              </div>
-
-              <!-- Subtab 2: Semantic Chunks -->
-              <div class="subtab-content" id="subtab-semantic-chunks">
-                <div class="chunks-stream" id="chunks-container">
-                  <div class="empty-state">No semantic chunks loaded.</div>
-                </div>
-              </div>
-
-              <!-- Subtab 3: Summary & Equations -->
-              <div class="subtab-content" id="subtab-formulas-summary">
-                <div class="study-summary-pane">
-                  <div class="guide-section">
-                    <h3>📖 Professor's Lecture Summary</h3>
-                    <p id="guide-summary">This lecture provides in-depth instruction on CPU Scheduling, Preemptive vs Non-Preemptive algorithms, Context Switching overheads, and Round Robin time quantum dynamics. All concepts are indexed with 768-dim embeddings in Supabase for student Q&A.</p>
-                  </div>
-                  <div class="guide-section">
-                    <h3>🎯 Core Formulas & Rules</h3>
-                    <ul class="guide-list" id="guide-formulas">
-                      <li><strong>Turnaround Time (TAT):</strong> Completion Time &minus; Arrival Time</li>
-                      <li><strong>Waiting Time (WT):</strong> Turnaround Time &minus; Burst Time</li>
-                      <li><strong>80% Rule of Thumb:</strong> 80% of CPU bursts should be shorter than the Round Robin time quantum</li>
-                    </ul>
-                  </div>
-              <!-- Subtab 4: Lecture Notes & Assignments -->
-              <div class="subtab-content" id="subtab-lecture-materials">
+              <div class="subtab-content active" id="subtab-lecture-materials">
                 <div class="studio-materials-pane">
                   <div class="studio-mat-header">
-                    <h4>📎 Attached Notes, Slides & Problem Sets</h4>
+                    <h4>📎 Attached Notes & Slides</h4>
                     <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                      <button class="btn btn-sm btn-primary" id="btn-studio-open-ai-assignment" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%);">
-                        ⚡ AI Assignment
-                      </button>
-                      <button class="btn btn-sm btn-secondary" id="btn-studio-open-mcq" style="border-color: rgba(56, 211, 153, 0.4);">
-                        🎯 MCQs
-                      </button>
                       <button class="btn btn-sm btn-primary" id="btn-studio-add-material">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                        + Attach Note / Assignment
+                        + Attach Note / Resource
                       </button>
                     </div>
                   </div>
                   <div class="studio-mat-grid" id="studio-mat-grid">
-                    <div class="empty-state">No materials attached to this lecture yet. Click '+ Attach Note / Assignment' to upload.</div>
+                    <div class="empty-state">No materials attached to this lecture yet. Click '+ Attach Note / Resource' to upload.</div>
                   </div>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- Right Column: AI Doubt Assistant Simulator -->
-          <div class="studio-right">
-            <div class="chat-card glass-panel">
-              <div class="chat-header">
-                <div class="bot-info">
-                  <div class="bot-avatar">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
-                  </div>
-                  <div>
-                    <h3 class="bot-title">ClimbUp AI Mentor</h3>
-                    <p class="bot-status">
-                      <span class="online-indicator"></span> Grounded in Video Transcripts (Supabase RAG)
-                    </p>
-                  </div>
-                </div>
-                <button class="btn btn-sm btn-secondary" id="btn-clear-chat" title="Clear Chat History">
-                  Clear
-                </button>
-              </div>
-
-              <!-- Quick Student Doubt Chips -->
-              <div class="quick-chips-wrapper">
-                <span class="chips-label">Student Doubts:</span>
-                <div class="chips-scroll"></div>
-              </div>
-
-              <!-- Chat Messages Stream -->
-              <div class="chat-messages" id="chat-messages">
-                <div class="message-wrapper ai">
-                  <div class="msg-avatar">AI</div>
-                  <div class="msg-content">
-                    <div class="msg-bubble">
-                      Hello Professor! I am your <strong>ClimbUp AI Mentor</strong>. I am grounded directly in the spoken transcripts and concept boundaries of this lecture. Click any student doubt chip above or ask any question to test grounded retrieval and clickable timestamp badges <code>[MM:SS]</code>.
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Chat Input Bar -->
-              <form class="chat-input-bar" id="chat-form">
-                <input type="text" id="chat-input" class="chat-input" placeholder="Ask a doubt regarding this lecture (e.g. explain round robin overhead)..." autocomplete="off">
-                <button type="submit" class="btn btn-primary btn-send" id="btn-send-chat">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
-                </button>
-              </form>
-            </div>
-          </div>
-
+        </div>
       </section>
 
     </main>
@@ -906,7 +807,7 @@
                 </svg>
               </div>
               <div class="drop-text"><strong>Click to browse</strong> or drag & drop lecture video</div>
-              <div class="drop-sub" id="modal-selected-file-name">Directly uploaded to Central 5TB Google Drive Vault & AI-indexed with Deepgram Nova-2 + Gemini 2.5 Flash</div>
+              <div class="drop-sub" id="modal-selected-file-name">Directly uploaded to Central 5TB Google Drive Vault & packaged for encrypted HLS streaming</div>
             </div>
 
             <!-- Option B: Google Drive Central Vault (Zero-Disk Cloud Streaming) -->
@@ -951,27 +852,27 @@
             <!-- Stepper Progress Tracker -->
             <div class="stepper-progress" id="modal-stepper-progress" style="display: none; margin-top: 16px;">
               <div class="stepper-header">
-                <span class="stepper-title">AI Processing Pipeline Running...</span>
+                <span class="stepper-title">Video Streaming Packaging Running...</span>
                 <span class="stepper-spin">⚙</span>
               </div>
               <div class="step-item" id="modal-step-1">
                 <div class="step-num">1</div>
-                <div class="step-label">16kHz Audio Extraction (FFmpeg WAV)</div>
+                <div class="step-label">Verify Source & Drive Permissions</div>
                 <div class="step-status">Pending</div>
               </div>
               <div class="step-item" id="modal-step-2">
                 <div class="step-num">2</div>
-                <div class="step-label">Deepgram Nova-2 (Diarization & Timestamps)</div>
+                <div class="step-label">AES-128 Encrypted HLS Packaging (FFmpeg)</div>
                 <div class="step-status">Pending</div>
               </div>
               <div class="step-item" id="modal-step-3">
                 <div class="step-num">3</div>
-                <div class="step-label">Gemini Concept Boundaries & HyDE Query Gen</div>
+                <div class="step-label">Cloudflare R2 Edge CDN Sync</div>
                 <div class="step-status">Pending</div>
               </div>
               <div class="step-item" id="modal-step-4">
                 <div class="step-num">4</div>
-                <div class="step-label">768-dim Vector Embeddings & Supabase Sync</div>
+                <div class="step-label">Publish to Course Stream Catalog</div>
                 <div class="step-status">Pending</div>
               </div>
             </div>
@@ -1077,14 +978,6 @@
               <label for="set-drive-folder">Google Drive Vault Folder ID</label>
               <input type="text" id="set-drive-folder" class="form-input" value="1VDrNYA5GE6l9h21D2Co0HuuuD87Ain6d" readonly>
             </div>
-            <div class="form-group">
-              <label for="set-gemini">Google Gemini API Key</label>
-              <input type="password" id="set-gemini" class="form-input" placeholder="AQ.Ab8RN...">
-            </div>
-            <div class="form-group">
-              <label for="set-deepgram">Deepgram API Key</label>
-              <input type="password" id="set-deepgram" class="form-input" placeholder="c91fe...">
-            </div>
             <div class="modal-footer">
               <button type="button" class="btn btn-secondary" id="btn-cancel-settings">Close</button>
               <button type="submit" class="btn btn-primary">Save Settings</button>
@@ -1094,240 +987,6 @@
       </div>
     </div>
 
-    <!-- ============================================================ -->
-    <!-- MODAL: DUAL-AI ASSIGNMENT STUDIO & EDITABLE PUBLISHER       -->
-    <!-- ============================================================ -->
-    <div class="modal" id="modal-ai-assignment-editor" style="display: none;">
-      <div class="modal-dialog glass-panel" style="max-width: 780px; max-height: 90vh; overflow-y: auto;">
-        
-        <!-- Header -->
-        <div class="modal-header" style="display: flex; align-items: center; justify-content: space-between; padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.1);">
-          <div style="display: flex; align-items: center; gap: 12px;">
-            <span style="font-size: 1.6rem;">📊</span>
-            <div>
-              <h2 style="font-size: 1.25rem; margin: 0; color: #fff; display: flex; align-items: center; gap: 8px;">
-                Direct Assignment Upload (JSON / CSV)
-              </h2>
-              <p style="font-size: 0.8rem; color: #94a3b8; margin: 3px 0 0 0;" id="ai-assign-target-lecture-info">
-                Directly upload your questions file for this lecture. No manual form typing required.
-              </p>
-            </div>
-          </div>
-          <button type="button" class="btn-close" id="btn-close-ai-assign-modal" style="font-size: 1.4rem; color: #94a3b8; background: transparent; border: none; cursor: pointer;">&times;</button>
-        </div>
-
-        <div class="modal-body">
-          <!-- Target Lecture Selector -->
-          <div style="margin-bottom: 14px; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 10px; padding: 12px 14px;">
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-              <label for="ai-assign-lecture-select" style="font-size: 0.82rem; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 6px;">
-                🎯 Target Course & Lecture *
-              </label>
-              <span style="font-size: 0.75rem; color: #94a3b8;">Select where students will find this assignment</span>
-            </div>
-            <select id="ai-assign-lecture-select" style="width: 100%; box-sizing: border-box; background: #090d16; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; padding: 10px 12px; font-size: 0.88rem; font-weight: 600; color: #f8fafc; outline: none; cursor: pointer;"></select>
-          </div>
-
-          <!-- Quick Assignment Settings -->
-          <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 14px; margin-bottom: 18px;">
-            <div>
-              <label style="font-size: 0.8rem; font-weight: 700; color: #cbd5e1; display: block; margin-bottom: 6px;">Assignment Title *</label>
-              <input type="text" id="ai-edit-title" class="form-input" placeholder="e.g. Milestone 1: Python Core Foundations" value="Lecture Milestone Mission" style="width: 100%; box-sizing: border-box; background: rgba(10, 16, 30, 0.85); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; padding: 10px 14px; font-size: 0.92rem; color: #fff;">
-            </div>
-            <div>
-              <label style="font-size: 0.8rem; font-weight: 700; color: #cbd5e1; display: block; margin-bottom: 6px;">Due Date</label>
-              <input type="text" id="ai-edit-due" class="form-input" value="Next Sunday, 11:59 PM" placeholder="e.g. Next Sunday, 11:59 PM" style="width: 100%; box-sizing: border-box; background: rgba(10, 16, 30, 0.85); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; padding: 10px 14px; font-size: 0.92rem; color: #fff;">
-            </div>
-          </div>
-
-          <!-- Direct Drop Zone for JSON / CSV -->
-          <div class="drop-zone" id="ai-assign-direct-dropzone" style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 36px 20px; border: 2px dashed rgba(56, 189, 248, 0.4); border-radius: 12px; background: rgba(14, 23, 42, 0.6); cursor: pointer; text-align: center; margin-bottom: 16px; transition: all 0.2s ease;">
-            <input type="file" id="ai-assign-direct-file-input" accept=".json,.csv" style="display: none;">
-            <div style="font-size: 2.6rem; margin-bottom: 10px;">📁</div>
-            <div style="font-size: 1.05rem; font-weight: 700; color: #fff; margin-bottom: 4px;">
-              Click to browse or drag & drop your <strong>.JSON</strong> or <strong>.CSV</strong> file
-            </div>
-            <div style="font-size: 0.82rem; color: #94a3b8; max-width: 480px;" id="ai-assign-file-subtext">
-              Directly parses all MCQs, Coding problems, options, answers, and tests in one click.
-            </div>
-          </div>
-
-          <!-- Template Download Helpers -->
-          <div style="display: flex; align-items: center; justify-content: space-between; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); padding: 10px 16px; border-radius: 8px; margin-bottom: 18px; flex-wrap: wrap; gap: 10px;">
-            <span style="font-size: 0.82rem; color: #cbd5e1; font-weight: 600;">📥 Download Ready-to-Use Templates:</span>
-            <div style="display: flex; gap: 10px;">
-              <button type="button" class="btn btn-sm btn-secondary" id="btn-download-json-tpl" style="font-size: 0.78rem; padding: 6px 14px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); color: #38bdf8; font-weight: 700;">
-                📄 Download JSON Template
-              </button>
-              <button type="button" class="btn btn-sm btn-secondary" id="btn-download-csv-tpl" style="font-size: 0.78rem; padding: 6px 14px; background: rgba(56, 211, 153, 0.12); border: 1px solid rgba(56, 211, 153, 0.35); color: #38d399; font-weight: 700;">
-                📊 Download CSV Template
-              </button>
-            </div>
-          </div>
-
-          <!-- File Uploaded Summary / Live Questions Preview -->
-          <div id="ai-assign-preview-summary-card" style="display: none; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 211, 153, 0.3); border-radius: 10px; padding: 14px 18px; margin-bottom: 18px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <span style="color: #38d399; font-weight: 800; font-size: 1.1rem;">✓</span>
-                <span id="ai-assign-preview-headline" style="color: #fff; font-weight: 700; font-size: 0.95rem;">Questions Loaded</span>
-              </div>
-              <span id="ai-assign-preview-marks-tally" style="font-size: 0.76rem; background: rgba(56, 211, 153, 0.15); color: #38d399; border: 1px solid rgba(56, 211, 153, 0.3); padding: 3px 10px; border-radius: 6px; font-weight: 800;">100 pts</span>
-            </div>
-            <div id="ai-assign-preview-table-container" style="max-height: 240px; overflow-y: auto;"></div>
-          </div>
-
-          <!-- Bottom Action Buttons -->
-          <div style="display: flex; justify-content: space-between; align-items: center; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.1); flex-wrap: wrap; gap: 12px;">
-            <div id="ai-assign-upload-feedback" style="font-size: 0.82rem; color: #94a3b8;"></div>
-            <div style="display: flex; gap: 10px; margin-left: auto;">
-              <button type="button" class="btn btn-secondary" id="btn-studio-save-draft" style="padding: 10px 18px; font-weight: 700;">
-                💾 Save as Draft
-              </button>
-              <button type="button" class="btn btn-primary" id="btn-studio-next-step" style="padding: 10px 24px; font-weight: 800; background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #021526; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);">
-                🚀 Confirm & Publish Assignment
-              </button>
-            </div>
-          </div>
-
-          <!-- Hidden compatibility elements to ensure existing selectors never fail -->
-          <div style="display: none !important;">
-            <input type="number" id="ai-edit-maxscore" value="100">
-            <textarea id="ai-edit-scenario"></textarea>
-            <textarea id="ai-edit-starter"></textarea>
-            <div id="ai-edit-challenges-list"></div>
-            <button type="button" id="btn-studio-prev-step"></button>
-            <button type="button" id="btn-save-draft-assignment"></button>
-            <button type="submit" id="btn-confirm-publish-assignment"></button>
-            <form id="ai-assign-edit-form" novalidate></form>
-            <div id="ai-assign-workspace"></div>
-            <div id="ai-assign-empty-state"></div>
-            <div id="ai-assign-status-banner"></div>
-            <span id="ai-assign-status-pill"></span>
-            <span id="ai-assign-archetype-pill"></span>
-            <span id="ai-assign-quality-pill"></span>
-            <span id="ai-assign-domain-pill"></span>
-            <div id="ai-test-report-panel"><button id="btn-close-test-report"></button></div>
-            <button id="btn-run-ai-quality-tests"></button>
-            <button id="btn-trigger-ai-synthesis"></button>
-            <button id="btn-auto-balance-marks"></button>
-            <button id="tab-btn-edit-mode"></button>
-            <button id="tab-btn-preview-mode"></button>
-            <div id="ai-edit-total-marks-badge"></div>
-            <button id="btn-add-question-menu"></button>
-            <div id="add-question-dropdown"></div>
-            <div id="question-stepper-pills"></div>
-            <span id="question-counter-label"></span>
-            <div id="student-preview-content"></div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ============================================================ -->
-    <!-- MODAL: COHORT SUBMISSIONS & AI RUBRIC GRADES                -->
-    <!-- ============================================================ -->
-    <div class="modal" id="modal-assignment-submissions" style="display: none;">
-      <div class="modal-dialog ai-assignment-modal-dialog" style="max-width: 880px;">
-        <div class="modal-header" style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); padding-bottom: 16px;">
-          <div>
-            <div style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 800; color: #38d399; text-transform: uppercase; background: rgba(56, 211, 153, 0.12); padding: 3px 10px; border-radius: 999px; margin-bottom: 8px;">
-              <span>📊</span> Submissions Hub
-            </div>
-            <h2 style="font-size: 1.4rem; font-weight: 800; color: #fff; margin: 0;">
-              Cohort Submissions & AI Rubric Grades
-            </h2>
-            <p style="font-size: 0.82rem; color: var(--text-muted); margin: 4px 0 0 0;">
-              Review student submitted code, approach notes, test results, and automated AI scoring.
-            </p>
-          </div>
-          <button type="button" class="btn btn-icon" id="btn-close-submissions-modal" style="font-size: 1.3rem;">&times;</button>
-        </div>
-
-        <div id="submissions-loading-banner" style="display: none; padding: 12px 16px; border-radius: 10px; background: rgba(56, 211, 153, 0.12); color: #38d399; margin-bottom: 16px; font-size: 0.88rem;">
-          Fetching student submissions and evaluation rubrics...
-        </div>
-
-        <div class="table-responsive" style="max-height: 480px; overflow-y: auto;">
-          <table class="students-table" style="width: 100%;">
-            <thead>
-              <tr>
-                <th>Student Email</th>
-                <th>Submitted At</th>
-                <th>AI Score</th>
-                <th>Grade Status</th>
-                <th style="text-align: right;">Evaluation Details</th>
-              </tr>
-            </thead>
-            <tbody id="submissions-table-body">
-              <tr>
-                <td colspan="5" style="text-align: center; padding: 32px; color: var(--text-muted);">
-                  No student submissions recorded for this assignment yet.
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <!-- ============================================================ -->
-    <!-- MODAL: ZERO-LEAKAGE MCQ PRACTICE BANK                       -->
-    <!-- ============================================================ -->
-    <div class="modal" id="modal-mcq-manager" style="display: none;">
-      <div class="modal-dialog ai-assignment-modal-dialog" style="max-width: 880px;">
-        <div class="modal-header" style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); padding-bottom: 16px;">
-          <div>
-            <div style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 800; color: #38d399; text-transform: uppercase; background: rgba(56, 211, 153, 0.12); padding: 3px 10px; border-radius: 999px; margin-bottom: 8px;">
-              <span>🎯</span> Zero-Leakage Engine
-            </div>
-            <h2 style="font-size: 1.4rem; font-weight: 800; color: #fff; margin: 0;">
-              Lecture MCQ Question Bank
-            </h2>
-            <p style="font-size: 0.82rem; color: var(--text-muted); margin: 4px 0 0 0;">
-              Practice quiz questions grounded directly in lecture transcripts with server-side answer verification.
-            </p>
-          </div>
-          <button type="button" class="btn btn-icon" id="btn-close-mcq-modal" style="font-size: 1.3rem;">&times;</button>
-        </div>
-
-        <div style="background: rgba(18, 30, 52, 0.7); border: 1px solid rgba(56, 211, 153, 0.25); border-radius: 12px; padding: 14px 18px; margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
-          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-            <label style="font-size: 0.75rem; font-weight: 700; color: #94a3b8;">TARGET LECTURE:</label>
-            <select id="mcq-lecture-select" class="styled-dropdown-mini" style="background: rgba(10, 16, 30, 0.9); border: 1px solid rgba(56, 211, 153, 0.35); color: #fff; border-radius: 8px; padding: 6px 12px; font-size: 0.88rem; outline: none;"></select>
-          </div>
-          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-            <button type="button" class="btn btn-secondary" id="btn-toggle-insert-mcq" style="background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); color: #38bdf8; font-weight: 700;">
-              ➕ Insert Custom Question
-            </button>
-            <button type="button" class="btn btn-primary" id="btn-fetch-mcqs" style="background: linear-gradient(135deg, #38d399 0%, #059669 100%); color: #021526; font-weight: 800;">
-              ⚡ Load / Synthesize MCQs
-            </button>
-          </div>
-        </div>
-
-        <!-- Instructor Quick-Insert Drawer -->
-        <div id="mcq-insert-drawer" style="display: none; background: rgba(14, 23, 42, 0.95); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 12px; padding: 16px; margin-bottom: 20px;">
-          <div style="font-size: 0.85rem; font-weight: 800; color: #38bdf8; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center;">
-            <span>✨ Instructor Question Insert (Zero-Error AI Auto-Calibration)</span>
-            <button type="button" id="btn-cancel-insert-mcq" style="background: none; border: none; color: #94a3b8; cursor: pointer; font-size: 1.1rem; padding: 0 4px;">✕</button>
-          </div>
-          <p style="font-size: 0.78rem; color: #94a3b8; margin: 0 0 10px 0;">
-            Type only the question prompt. AI will automatically generate 4 verified options, select the single 100% indisputable correct answer, and generate an explanation & hint grounded in the lecture.
-          </p>
-          <textarea id="mcq-insert-prompt" class="form-input" rows="2" placeholder="Type question prompt here (e.g. What is the time complexity of searching a binary search tree in the worst case?)..." style="width: 100%; box-sizing: border-box; background: rgba(8, 14, 26, 0.9); border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 8px 12px; font-size: 0.85rem; color: #fff; margin-bottom: 10px;"></textarea>
-          <div style="display: flex; justify-content: flex-end; gap: 10px;">
-            <button type="button" class="btn btn-primary" id="btn-submit-insert-mcq" style="background: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%); color: #021526; font-weight: 800; font-size: 0.82rem; padding: 8px 18px;">
-              ⚡ Auto-Generate Options & Add
-            </button>
-          </div>
-        </div>
-
-        <div id="mcq-questions-container" style="max-height: 480px; overflow-y: auto; display: grid; gap: 14px;">
-          <div class="empty-state">Select a lecture and click 'Load / Synthesize MCQs' to preview practice questions.</div>
-        </div>
-      </div>
-    </div>
 
   </div>
 

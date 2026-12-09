@@ -292,3 +292,78 @@ def verify_admin_or_instructor_auth(
         status_code=403,
         detail="Access Forbidden: Administrative or Instructor privileges are required for this action."
     )
+
+
+def parse_byte_range(
+    range_header: Optional[str],
+    total_size: int,
+    max_chunk_size: int = 5 * 1024 * 1024,
+) -> Tuple[int, int, int]:
+    """
+    Parses an HTTP Range header and returns (status_code, start, end).
+    Raises HTTPException(416) with Content-Range: bytes */total_size if unsatisfiable.
+    """
+    if total_size <= 0:
+        if range_header:
+            raise HTTPException(
+                status_code=416,
+                headers={"Content-Range": "bytes */0", "Accept-Ranges": "bytes"},
+                detail="Requested range not satisfiable for empty media.",
+            )
+        return 200, 0, 0
+
+    if not range_header:
+        end = min(max_chunk_size - 1, total_size - 1)
+        status = 206 if end < (total_size - 1) else 200
+        return status, 0, end
+
+    if not range_header.startswith("bytes="):
+        raise HTTPException(
+            status_code=416,
+            headers={"Content-Range": f"bytes */{total_size}", "Accept-Ranges": "bytes"},
+            detail="Invalid Range unit.",
+        )
+
+    spec = range_header[len("bytes="):].split(",", 1)[0].strip()
+    if "-" not in spec:
+        raise HTTPException(
+            status_code=416,
+            headers={"Content-Range": f"bytes */{total_size}", "Accept-Ranges": "bytes"},
+            detail="Malformed Range header.",
+        )
+
+    start_str, end_str = spec.split("-", 1)
+    start_str = start_str.strip()
+    end_str = end_str.strip()
+
+    try:
+        if not start_str and end_str:
+            suffix_len = int(end_str)
+            if suffix_len <= 0:
+                raise ValueError("Non-positive suffix range")
+            start = max(0, total_size - suffix_len)
+            end = total_size - 1
+        elif start_str:
+            start = int(start_str)
+            end = int(end_str) if end_str else min(start + max_chunk_size - 1, total_size - 1)
+        else:
+            raise ValueError("Empty range bounds")
+    except ValueError:
+        raise HTTPException(
+            status_code=416,
+            headers={"Content-Range": f"bytes */{total_size}", "Accept-Ranges": "bytes"},
+            detail="Malformed byte range.",
+        )
+
+    end = min(end, total_size - 1)
+    if start < 0 or start >= total_size or start > end:
+        raise HTTPException(
+            status_code=416,
+            headers={"Content-Range": f"bytes */{total_size}", "Accept-Ranges": "bytes"},
+            detail="Requested range not satisfiable.",
+        )
+
+    if (end - start + 1) > max_chunk_size:
+        end = start + max_chunk_size - 1
+
+    return 206, start, end
