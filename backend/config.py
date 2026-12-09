@@ -38,6 +38,9 @@ class Config:
     CLOUDFLARE_R2_SECRET_ACCESS_KEY = os.getenv("CLOUDFLARE_R2_SECRET_ACCESS_KEY", "")
     CLOUDFLARE_R2_BUCKET_NAME = os.getenv("CLOUDFLARE_R2_BUCKET_NAME", "practq45")
     CLOUDFLARE_R2_ENDPOINT = os.getenv("CLOUDFLARE_R2_ENDPOINT", "")
+    CLOUDFLARE_R2_CDN_URL = os.getenv("CLOUDFLARE_R2_CDN_URL", "").strip().rstrip("/")
+    CLOUDFLARE_R2_PRESIGNED_HLS = os.getenv("CLOUDFLARE_R2_PRESIGNED_HLS", "false").lower() in ("true", "1", "yes")
+    LOCAL_HLS_CACHE_MAX_MB = int(os.getenv("LOCAL_HLS_CACHE_MAX_MB", "600"))
 
     # Agora Live Streaming Configuration
     AGORA_APP_ID = os.getenv("AGORA_APP_ID", "")
@@ -108,6 +111,9 @@ def reload_config(force: bool = False):
     Config.CLOUDFLARE_R2_SECRET_ACCESS_KEY = os.getenv("CLOUDFLARE_R2_SECRET_ACCESS_KEY", "")
     Config.CLOUDFLARE_R2_BUCKET_NAME = os.getenv("CLOUDFLARE_R2_BUCKET_NAME", "practq45")
     Config.CLOUDFLARE_R2_ENDPOINT = os.getenv("CLOUDFLARE_R2_ENDPOINT", "")
+    Config.CLOUDFLARE_R2_CDN_URL = os.getenv("CLOUDFLARE_R2_CDN_URL", "").strip().rstrip("/")
+    Config.CLOUDFLARE_R2_PRESIGNED_HLS = os.getenv("CLOUDFLARE_R2_PRESIGNED_HLS", "false").lower() in ("true", "1", "yes")
+    Config.LOCAL_HLS_CACHE_MAX_MB = int(os.getenv("LOCAL_HLS_CACHE_MAX_MB", "600"))
     Config.AGORA_APP_ID = os.getenv("AGORA_APP_ID", "")
     Config.AGORA_APP_CERTIFICATE = os.getenv("AGORA_APP_CERTIFICATE", "")
     Config.ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()

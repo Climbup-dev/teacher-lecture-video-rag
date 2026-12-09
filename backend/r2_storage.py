@@ -204,6 +204,61 @@ class CloudflareR2Storage:
             logger.debug(f"[R2 Storage] get_hls_file_bytes miss for {r2_key}: {e}")
             return None
 
+    def get_hls_stream(
+        self,
+        lesson_id: str,
+        filename: str,
+        byte_range: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Opens a low-memory streaming handle to an encrypted HLS object in R2.
+        Avoids loading multi-megabyte segments into container RAM.
+        """
+        if not self._client:
+            return None
+
+        r2_key = f"hls/{lesson_id}/{filename}"
+        params: Dict[str, Any] = {"Bucket": self.bucket_name, "Key": r2_key}
+        if byte_range:
+            params["Range"] = byte_range
+        try:
+            resp = self._client.get_object(**params)
+            status_code = 206 if byte_range and resp.get("ContentRange") else 200
+            return {
+                "body": resp["Body"],
+                "content_length": resp.get("ContentLength"),
+                "content_range": resp.get("ContentRange"),
+                "status_code": status_code,
+            }
+        except Exception as e:
+            logger.debug(f"[R2 Storage] get_hls_stream miss for {r2_key}: {e}")
+            return None
+
+    def generate_presigned_segment_url(
+        self,
+        lesson_id: str,
+        filename: str,
+        expires_in: int = 14400
+    ) -> Optional[str]:
+        """
+        Generates a time-limited S3 presigned GET URL for an encrypted .ts segment ONLY.
+        AES keys ('enc.key') are never exposed through presigned URLs.
+        """
+        if not self._client or not filename.endswith(".ts"):
+            return None
+        try:
+            return self._client.generate_presigned_url(
+                "get_object",
+                Params={
+                    "Bucket": self.bucket_name,
+                    "Key": f"hls/{lesson_id}/{filename}",
+                },
+                ExpiresIn=expires_in,
+            )
+        except Exception as e:
+            logger.debug(f"[R2 Storage] Failed to presign {lesson_id}/{filename}: {e}")
+            return None
+
     def download_hls_package_to_local(self, lesson_id: str, local_hls_dir: Path, max_workers: int = 6) -> bool:
         """
         Downloads all segments and master playlist for lesson_id from R2 to local disk

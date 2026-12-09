@@ -1,0 +1,26 @@
+[
+  {
+    "AllowedOrigins": [
+      "https://www.practq45.online",
+      "https://practq45.online",
+      "https://www.myclimbup.xyz",
+      "https://myclimbup.xyz",
+      "http://localhost:3000",
+      "http://127.0.0.1:3000"
+    ],
+    "AllowedMethods": [
+      "GET",
+      "HEAD"
+    ],
+    "AllowedHeaders": [
+      "Range",
+      "Content-Type"
+    ],
+    "ExposeHeaders": [
+      "Content-Length",
+      "Content-Range",
+      "Accept-Ranges"
+    ],
+    "MaxAgeSeconds": 86400
+  }
+]

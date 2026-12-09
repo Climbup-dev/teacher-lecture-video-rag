@@ -132,6 +132,62 @@ drive_mgr = GoogleDriveManager()
 
 _packaging_in_progress = set()
 _packaging_lock = threading.Lock()
+_local_prune_lock = threading.Lock()
+_last_local_prune_ts = 0.0
+
+
+def _has_enough_disk_space(min_free_mb: int = 1200) -> bool:
+    """Checks free disk space under CHUNKS_DIR so Render Free ephemeral disk never overflows."""
+    try:
+        usage = shutil.disk_usage(Config.CHUNKS_DIR)
+        return (usage.free / (1024 * 1024)) >= min_free_mb
+    except Exception:
+        return True
+
+
+def _prune_local_hls_cache_if_needed() -> None:
+    """Bounds local container .ts segment cache to Config.LOCAL_HLS_CACHE_MAX_MB (keeps playlists and keys)."""
+    global _last_local_prune_ts
+    now = time.time()
+    with _local_prune_lock:
+        if now - _last_local_prune_ts < 300:
+            return
+        _last_local_prune_ts = now
+
+    try:
+        hls_root = Config.CHUNKS_DIR / "hls"
+        if not hls_root.exists():
+            return
+        max_bytes = max(100, Config.LOCAL_HLS_CACHE_MAX_MB) * 1024 * 1024
+        ts_files = []
+        total_bytes = 0
+        for p in hls_root.rglob("segment_*.ts"):
+            try:
+                st_stat = p.stat()
+                total_bytes += st_stat.st_size
+                ts_files.append((st_stat.st_mtime, st_stat.st_size, p))
+            except Exception:
+                continue
+
+        if total_bytes <= max_bytes:
+            return
+
+        target_bytes = int(max_bytes * 0.7)
+        ts_files.sort(key=lambda item: item[0])
+        removed = 0
+        for _, fsize, fpath in ts_files:
+            if total_bytes <= target_bytes:
+                break
+            try:
+                fpath.unlink()
+                total_bytes -= fsize
+                removed += 1
+            except Exception:
+                continue
+        if removed:
+            logger.info(f"[Local HLS Cache] Pruned {removed} old .ts segments to stay under {Config.LOCAL_HLS_CACHE_MAX_MB}MB cap.")
+    except Exception as e:
+        logger.debug(f"[Local HLS Cache] Prune notice: {e}")
 
 def ensure_lesson_hls_packaged(lesson_id: str, lesson_data: Optional[Dict[str, Any]] = None) -> bool:
     """
@@ -225,22 +281,32 @@ def ensure_lesson_hls_packaged(lesson_id: str, lesson_data: Optional[Dict[str, A
 def startup_prewarm_worker():
     """
     Background worker that runs automatically when the backend boots:
-    Scans catalog lessons and pre-packages any new or unpackaged lectures into
-    AES-128 encrypted HLS in the background. Students never experience delay or timeouts.
+    Syncs lightweight R2 playlists and safely pre-packages up to 2 unpackaged lectures
+    only when sufficient disk space is available (protecting Render Free tier containers).
     """
     def _worker():
         time.sleep(10)  # Wait for server to fully bind and start accepting traffic
         try:
+            r2 = get_r2_storage()
             raw_lessons = db.list_lessons()
+            packaged_on_boot = 0
             for l in raw_lessons:
                 lid = l.get("id") or l.get("lesson_id")
                 if not lid:
                     continue
                 playlist = Config.CHUNKS_DIR / "hls" / lid / "master.m3u8"
-                if not playlist.exists():
-                    logger.info(f"[Auto-Packager] Detected unpackaged lecture {lid} ('{l.get('title')}'). Pre-packaging into encrypted HLS in background...")
+                if playlist.exists():
+                    continue
+                if r2.is_configured() and r2.has_hls_package(lid):
+                    # Playlist exists in R2; pull lightweight master.m3u8 only (no Drive download!)
                     ensure_lesson_hls_packaged(lid, l)
-                    time.sleep(3)  # Gentle delay between videos to keep CPU and memory cool
+                    continue
+                if packaged_on_boot >= 2 or not _has_enough_disk_space(min_free_mb=1500):
+                    continue
+                logger.info(f"[Auto-Packager] Detected unpackaged lecture {lid} ('{l.get('title')}'). Pre-packaging into encrypted HLS in background...")
+                if ensure_lesson_hls_packaged(lid, l):
+                    packaged_on_boot += 1
+                time.sleep(3)
         except Exception as e:
             logger.warning(f"[Auto-Packager] Notice during background pre-packaging: {e}")
 
@@ -979,7 +1045,33 @@ def get_lesson_hls_playlist(
             _playlist_cache[lesson_id] = (current_mtime, template_content)
 
     final_content = template_content
-    if st:
+    r2 = get_r2_storage()
+    use_cdn_segments = bool(Config.CLOUDFLARE_R2_CDN_URL and r2.is_configured() and r2.has_hls_package(lesson_id))
+    use_presigned_segments = bool(
+        not use_cdn_segments
+        and Config.CLOUDFLARE_R2_PRESIGNED_HLS
+        and r2.is_configured()
+        and r2.has_hls_package(lesson_id)
+    )
+
+    if use_cdn_segments:
+        cdn_base = Config.CLOUDFLARE_R2_CDN_URL
+        token_suffix = f"?st={st}" if st else ""
+        final_content = re.sub(
+            r'(^|\n)(segment_[^\r\n?#]+\.ts)',
+            rf'\1{cdn_base}/hls/{lesson_id}/\2{token_suffix}',
+            final_content,
+        )
+    elif use_presigned_segments:
+        def _presign_seg(match: re.Match) -> str:
+            prefix, seg_name = match.group(1), match.group(2)
+            signed_url = r2.generate_presigned_segment_url(lesson_id, seg_name, expires_in=14400)
+            if signed_url:
+                return f"{prefix}{signed_url}"
+            return f"{prefix}{seg_name}?st={st}" if st else f"{prefix}{seg_name}"
+
+        final_content = re.sub(r'(^|\n)(segment_[^\r\n?#]+\.ts)', _presign_seg, final_content)
+    elif st:
         # Keep #EXT-X-KEY clean without ?st= token so browser extensions (Stream Recorder, FetchV) cannot harvest the key!
         # In-app player supplies X-Climbup-Player header to fetch the key.
         # Append signed token ONLY to .ts segment lines so legitimate video buffering never drops playback auth.
@@ -991,7 +1083,8 @@ def get_lesson_hls_playlist(
         headers={
             "Cache-Control": "private, no-cache, no-store, must-revalidate",
             "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Headers": "X-Climbup-Player, Range, Authorization",
+            "Access-Control-Allow-Headers": "X-Climbup-Player, Range, Authorization, Content-Type",
+            "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
         }
     )
 
@@ -1169,36 +1262,42 @@ def get_lesson_hls_segment(
     if not seg_file.exists():
         r2 = get_r2_storage()
         if r2.is_configured():
-            r2_bytes = r2.get_hls_file_bytes(lesson_id, clean_seg)
-            if r2_bytes:
-                # Cache locally so subsequent hits (including HTTP Range) serve cleanly via FileResponse
-                try:
-                    seg_file.parent.mkdir(parents=True, exist_ok=True)
-                    seg_file.write_bytes(r2_bytes)
-                    return FileResponse(
-                        path=str(seg_file),
-                        media_type="video/mp2t",
-                        headers={
-                            "Accept-Ranges": "bytes",
-                            "Cache-Control": "public, max-age=86400, s-maxage=604800, immutable",
-                            "Access-Control-Allow-Origin": "*",
-                            "Access-Control-Allow-Headers": "X-Climbup-Player, Range, Authorization",
-                        }
-                    )
-                except Exception:
-                    pass
-                return Response(
-                    content=r2_bytes,
+            byte_range = request.headers.get("range")
+            stream_info = r2.get_hls_stream(lesson_id, clean_seg, byte_range=byte_range)
+            if stream_info:
+                body = stream_info["body"]
+                seg_headers = {
+                    "Accept-Ranges": "bytes",
+                    "Cache-Control": "public, max-age=86400, s-maxage=604800, immutable",
+                    "Access-Control-Allow-Origin": "*",
+                    "Access-Control-Allow-Headers": "X-Climbup-Player, Range, Authorization, Content-Type",
+                    "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
+                }
+                if stream_info.get("content_length") is not None:
+                    seg_headers["Content-Length"] = str(stream_info["content_length"])
+                if stream_info.get("content_range"):
+                    seg_headers["Content-Range"] = str(stream_info["content_range"])
+
+                def _chunk_iter():
+                    try:
+                        for chunk in body.iter_chunks(chunk_size=65536):
+                            if chunk:
+                                yield chunk
+                    finally:
+                        try:
+                            body.close()
+                        except Exception:
+                            pass
+
+                return StreamingResponse(
+                    _chunk_iter(),
+                    status_code=stream_info["status_code"],
                     media_type="video/mp2t",
-                    headers={
-                        "Accept-Ranges": "bytes",
-                        "Cache-Control": "public, max-age=86400, s-maxage=604800, immutable",
-                        "Access-Control-Allow-Origin": "*",
-                        "Access-Control-Allow-Headers": "X-Climbup-Player, Range, Authorization",
-                    }
+                    headers=seg_headers,
                 )
         raise HTTPException(status_code=404, detail="Segment not found.")
 
+    threading.Thread(target=_prune_local_hls_cache_if_needed, daemon=True).start()
     return FileResponse(
         path=str(seg_file),
         media_type="video/mp2t",
@@ -1206,7 +1305,8 @@ def get_lesson_hls_segment(
             "Accept-Ranges": "bytes",
             "Cache-Control": "public, max-age=86400, s-maxage=604800, immutable",
             "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Headers": "X-Climbup-Player, Range, Authorization",
+            "Access-Control-Allow-Headers": "X-Climbup-Player, Range, Authorization, Content-Type",
+            "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
         }
     )
 
