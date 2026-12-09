@@ -2,6 +2,7 @@ import os
 import sys
 import re
 import uuid
+import hmac
 import shutil
 import requests
 from pathlib import Path
@@ -1664,6 +1665,7 @@ class JoinLiveSessionRequest(BaseModel):
     session_id: str
     student_email: Optional[str] = ""
     user_id: Optional[str] = ""
+    token: Optional[str] = ""
 
 class UpdateLiveSessionStatusRequest(BaseModel):
     status: str
@@ -1697,8 +1699,13 @@ def list_live_sessions(course_id: Optional[str] = None, status: Optional[str] = 
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/live/admin/sessions")
-def list_admin_live_sessions(course_id: Optional[str] = None):
+def list_admin_live_sessions(
+    course_id: Optional[str] = None,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
     """Admin view: fetches full session details including meet_url."""
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
     try:
         sessions = db.get_live_sessions(course_id=course_id)
         return {"status": "success", "sessions": sessions, "count": len(sessions)}
@@ -1707,11 +1714,16 @@ def list_admin_live_sessions(course_id: Optional[str] = None):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/live/courses/{course_id}/enrolled-emails")
-def get_course_enrolled_emails_endpoint(course_id: str):
+def get_course_enrolled_emails_endpoint(
+    course_id: str,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
     """
     Returns all enrolled student emails for a course.
     Includes comma-separated string for 1-click Google Calendar / Meet invite paste.
     """
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
     try:
         emails = db.get_course_enrolled_emails(course_id=course_id)
         return {
@@ -1726,7 +1738,11 @@ def get_course_enrolled_emails_endpoint(course_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/live/generate-calendar-link")
-def generate_calendar_link(req: Dict[str, Any]):
+def generate_calendar_link(
+    req: Dict[str, Any],
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
     """
     Auto-populates a Google Calendar template URL with:
     - Session Title & Description
@@ -1735,6 +1751,7 @@ def generate_calendar_link(req: Dict[str, Any]):
     When saved with 'Restricted' mode, Google Meet strictly admits invited students
     and auto-rejects uninvited strangers without interrupting the teacher!
     """
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
     course_id = req.get("course_id", "")
     title = req.get("title") or "ClimbUP Live Lecture"
     description = req.get("description") or "Live Lecture Session for enrolled students."
@@ -1773,8 +1790,13 @@ def generate_calendar_link(req: Dict[str, Any]):
     }
 
 @app.post("/api/live/schedule")
-def schedule_live_session(req: ScheduleLiveSessionRequest):
+def schedule_live_session(
+    req: ScheduleLiveSessionRequest,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
     """Schedules a new Google Meet live lecture session."""
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
     if not req.course_id or not req.title or not req.scheduled_at:
         raise HTTPException(status_code=400, detail="course_id, title, and scheduled_at are required.")
     
@@ -1804,48 +1826,127 @@ def schedule_live_session(req: ScheduleLiveSessionRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/live/join-meet")
-def verify_and_get_meet_url(req: JoinLiveSessionRequest):
+def verify_and_get_meet_url(
+    req: JoinLiveSessionRequest,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
     """
-    STRICT SECURITY GATEKEEPER:
-    Validates that the requesting student is actively enrolled in the course.
-    Only authorized enrolled students receive the real Google Meet link.
+    STRICT AUTHENTICATED GATEKEEPER FOR GOOGLE MEET:
+    1. Requires a valid Supabase Auth JWT (never trusts unverified JSON emails/user_ids).
+    2. Rejects suspended/banned user accounts.
+    3. Enforces active course enrollment (or admin/teacher privilege).
+    4. Appends verified authuser=<email> to pin the student's Google account in Meet.
     """
     session = db.get_live_session_by_id(req.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Live lecture session not found.")
-        
+
+    if session.get("status") in ("completed", "cancelled"):
+        raise HTTPException(status_code=400, detail="This live class has already ended.")
+
     course_id = session.get("course_id")
-    meet_url = session.get("meet_url")
+    meet_url = (session.get("meet_url") or "").strip()
     if not meet_url:
         raise HTTPException(status_code=400, detail="Google Meet link has not been set by instructor.")
-        
-    # Strict Enrollment Check
-    is_enrolled = db.is_student_enrolled(
-        course_id=course_id,
-        email=req.student_email or "",
-        user_id=req.user_id or ""
-    )
-    
-    if not is_enrolled:
-        raise HTTPException(
-            status_code=403,
-            detail="Access Denied: Only students enrolled in this course can join the live lecture."
+
+    bearer_token = None
+    if authorization and authorization.startswith("Bearer "):
+        bearer_token = authorization.split(" ", 1)[1].strip()
+    elif req.token:
+        bearer_token = req.token.strip()
+
+    # Admin key shortcut for instructor testing
+    if x_admin_key and Config.ADMIN_API_KEY and hmac.compare_digest(x_admin_key, Config.ADMIN_API_KEY):
+        verified_uid = "admin_key"
+        verified_email = (req.student_email or "amirshaikh320340@gmail.com").strip().lower()
+        is_privileged = True
+        user_data = {}
+    else:
+        if not bearer_token:
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication required: Please sign in with your verified account to join Google Meet."
+            )
+        if not (Config.SUPABASE_URL and Config.SUPABASE_KEY):
+            raise HTTPException(status_code=503, detail="Authentication service unavailable.")
+
+        try:
+            u_res = db.session.get(
+                f"{Config.SUPABASE_URL}/auth/v1/user",
+                headers={"apikey": Config.SUPABASE_KEY, "Authorization": f"Bearer {bearer_token}"},
+                timeout=6
+            )
+            if not u_res.ok:
+                raise HTTPException(status_code=401, detail="Session expired or invalid. Please log in again.")
+            user_data = u_res.json()
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"[LiveMeet Auth] Token verify error: {e}")
+            raise HTTPException(status_code=401, detail="Unable to verify user session.")
+
+        # Block suspended/banned accounts
+        banned_until = user_data.get("banned_until")
+        if banned_until:
+            try:
+                dt_ban = datetime.datetime.fromisoformat(str(banned_until).replace("Z", "+00:00"))
+                if dt_ban > datetime.datetime.now(datetime.timezone.utc):
+                    raise HTTPException(status_code=403, detail="Account suspended: You do not have permission to join live classes.")
+            except HTTPException:
+                raise
+            except Exception:
+                raise HTTPException(status_code=403, detail="Account suspended.")
+
+        verified_uid = str(user_data.get("id") or "").strip()
+        verified_email = str(user_data.get("email") or "").strip().lower()
+        if not verified_uid or not verified_email:
+            raise HTTPException(status_code=401, detail="Verified account email is required to join.")
+
+        meta_role = str((user_data.get("user_metadata") or {}).get("role") or "").lower()
+        is_privileged = (
+            meta_role in {"admin", "teacher", "instructor", "coordinator", "superadmin"}
+            or verified_email in {"amirshaikh320340@gmail.com", "amirshaikh@gmail.com"}
         )
-        
+
+    if not is_privileged:
+        is_enrolled = db.is_student_enrolled(
+            course_id=course_id,
+            email=verified_email,
+            user_id=verified_uid
+        )
+        if not is_enrolled:
+            raise HTTPException(
+                status_code=403,
+                detail="Access Denied: Only students enrolled in this course can connect to this Google Meet."
+            )
+
+    # Pin verified student email on Google Meet URL so browser uses the authorized account
+    final_meet_url = meet_url
+    if "meet.google.com" in meet_url.lower() and verified_email and "authuser=" not in meet_url.lower():
+        sep = "&" if "?" in meet_url else "?"
+        final_meet_url = f"{meet_url}{sep}authuser={urllib.parse.quote(verified_email)}"
+
     return {
         "status": "authorized",
         "authorized": True,
         "session_id": session.get("id"),
         "title": session.get("title"),
         "host_name": session.get("host_name"),
-        "meet_url": meet_url,
-        "student_email": req.student_email,
-        "message": f"Access granted for {req.student_email}. Join using this email account."
+        "meet_url": final_meet_url,
+        "student_email": verified_email,
+        "message": f"Verified {verified_email}. Opening Google Meet."
     }
 
 @app.patch("/api/live/sessions/{session_id}/status")
-def update_live_session_status(session_id: str, req: UpdateLiveSessionStatusRequest):
+def update_live_session_status(
+    session_id: str,
+    req: UpdateLiveSessionStatusRequest,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
     """Updates live session status ('scheduled', 'live', 'completed', 'cancelled')."""
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
     valid_statuses = ["scheduled", "live", "completed", "cancelled"]
     if req.status not in valid_statuses:
         raise HTTPException(status_code=400, detail=f"Invalid status. Must be one of {valid_statuses}")
@@ -1855,8 +1956,13 @@ def update_live_session_status(session_id: str, req: UpdateLiveSessionStatusRequ
     return {"status": "success", "message": f"Session status updated to {req.status}"}
 
 @app.delete("/api/live/sessions/{session_id}")
-def delete_live_session(session_id: str):
+def delete_live_session(
+    session_id: str,
+    authorization: Optional[str] = Header(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
+):
     """Deletes a live session."""
+    verify_admin_or_instructor_auth(authorization, x_admin_key)
     success = db.delete_live_session(session_id)
     if not success:
         raise HTTPException(status_code=404, detail="Session not found or delete failed.")

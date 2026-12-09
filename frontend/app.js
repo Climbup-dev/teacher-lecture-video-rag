@@ -2753,8 +2753,8 @@ function setupLiveClassesManager() {
       if (helperNote) {
         helperNote.style.display = "block";
         helperNote.textContent = currentEnrolledEmailsString
-          ? "Instant Meet opened (student emails copied to clipboard). Copy the Meet URL from that tab and paste it above."
-          : "Instant Meet opened in a new tab. Copy the Meet URL from that tab and paste it above.";
+          ? "Meet opened & student emails copied. Add guests + set Meet Host Controls -> Access to 'Trusted' so uninvited link-sharers cannot connect."
+          : "Meet opened in new tab. Set Meet Host Controls -> Access to 'Trusted' so only invited/enrolled students can join.";
       }
       document.getElementById("live-meet-url-input")?.focus();
     });
@@ -2797,7 +2797,7 @@ function setupLiveClassesManager() {
           const helperNote = document.getElementById("live-meet-helper-note");
           if (helperNote) {
             helperNote.style.display = "block";
-            helperNote.textContent = `Google Calendar opened with ${data.enrolled_count || 0} student guest(s). Save event there, copy the Meet URL, and paste it above.`;
+            helperNote.textContent = `Google Calendar opened with ${data.enrolled_count || 0} enrolled guest(s). Save event (set Meet Host Controls -> 'Trusted' to block uninvited link-sharers), then paste the Meet URL above.`;
           }
           document.getElementById("live-meet-url-input")?.focus();
         } else {
