@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css?v=20261209_pro_admin_users">
   <link rel="stylesheet" href="css/admin-auth.css?v=20261027_bg_video_worker_pill">
-  <link rel="stylesheet" href="css/live.css?v=20261028_modern_live_ui">
+  <link rel="stylesheet" href="css/live.css?v=20261209_easy_live_modal">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -399,7 +399,7 @@
 
         <!-- Schedule Live Class Modal / Form -->
         <div class="modal-backdrop cc-modal-overlay" id="schedule-live-modal" style="display: none;" role="dialog" aria-modal="true">
-          <div class="cc-modal-box" style="max-width: 640px;">
+          <div class="cc-modal-box">
             <!-- Header -->
             <div class="cc-modal-header">
               <div class="cc-modal-title-group">
@@ -411,7 +411,7 @@
                 </div>
                 <div>
                   <h2 class="cc-modal-title">Schedule Google Meet Lecture</h2>
-                  <p style="font-size: 0.78rem; color: var(--text-muted, #94a3b8); margin: 3px 0 0 0;">Auto-sync enrolled student invites &amp; Zero-Admit security</p>
+                  <p class="live-modal-sub">Invite-only access &bull; Automatically unlocks for enrolled students</p>
                 </div>
               </div>
               <button type="button" class="cc-close-btn" id="btn-close-schedule-live" aria-label="Close modal">
@@ -421,67 +421,68 @@
 
             <!-- Form -->
             <form id="schedule-live-form" class="cc-modal-form">
-              <!-- Target Course -->
+              <!-- Target Course + Live Student Sync Strip -->
               <div class="cc-field">
-                <label class="cc-label" for="live-course-select">Target Course <span class="cc-req">*</span></label>
+                <div class="live-field-top-row">
+                  <label class="cc-label" for="live-course-select">Course <span class="cc-req">*</span></label>
+                  <div id="enrolled-students-preview-box" class="live-enrolled-chip" style="display: none;">
+                    <span>👥 <strong id="live-enrolled-count">0</strong> enrolled</span>
+                    <button type="button" id="btn-copy-enrolled-emails" title="Copy enrolled student emails">Copy Emails</button>
+                  </div>
+                </div>
                 <select id="live-course-select" class="cc-input cc-select" required>
                   <option value="">Select a Course...</option>
                 </select>
               </div>
 
-              <!-- Enrolled Students Auto-Sync Box -->
-              <div id="enrolled-students-preview-box" style="display: none;">
-                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-                  <span style="font-size: 0.8rem; font-weight: 600; color: #a5b4fc;">
-                    👥 <span id="live-enrolled-count">0</span> Enrolled Students (Invite List)
-                  </span>
-                  <button type="button" id="btn-copy-enrolled-emails">
-                    📋 Copy Emails for Google Meet
-                  </button>
-                </div>
-                <p style="font-size: 0.74rem; color: var(--text-muted, #94a3b8); margin: 0; line-height: 1.4;">
-                  Paste comma-separated student emails into your Google Calendar guest list to auto-admit them.
-                </p>
-              </div>
-
               <!-- Session Topic / Title -->
               <div class="cc-field">
-                <label class="cc-label" for="live-title-input">Session Topic / Title <span class="cc-req">*</span></label>
-                <input type="text" id="live-title-input" class="cc-input" placeholder="e.g. Live Q&A: System Design &amp; Project Architecture" required>
+                <label class="cc-label" for="live-title-input">Lecture Topic <span class="cc-req">*</span></label>
+                <input type="text" id="live-title-input" class="cc-input" placeholder="e.g. Live Q&A: Python Functions & Practice" required>
               </div>
 
-              <!-- Row: Date & Time + Instructor Name -->
-              <div class="cc-form-row cc-two-col">
-                <div class="cc-field">
-                  <label class="cc-label" for="live-datetime-input">Date &amp; Time <span class="cc-req">*</span></label>
+              <!-- Quick Time Presets + Date/Time + Instructor -->
+              <div class="cc-field">
+                <div class="live-field-top-row">
+                  <label class="cc-label" for="live-datetime-input">When <span class="cc-req">*</span></label>
+                  <div class="live-time-presets" id="live-time-presets">
+                    <button type="button" class="live-preset-btn" data-preset="now">🔴 Start Now</button>
+                    <button type="button" class="live-preset-btn" data-preset="15m">+15m</button>
+                    <button type="button" class="live-preset-btn" data-preset="1h">+1h</button>
+                    <button type="button" class="live-preset-btn" data-preset="evening">Today 7 PM</button>
+                    <button type="button" class="live-preset-btn" data-preset="tomorrow">Tomorrow 10 AM</button>
+                  </div>
+                </div>
+                <div class="cc-form-row cc-two-col">
                   <input type="datetime-local" id="live-datetime-input" class="cc-input" required>
-                </div>
-                <div class="cc-field">
-                  <label class="cc-label" for="live-host-name-input">Instructor Name</label>
-                  <input type="text" id="live-host-name-input" class="cc-input" placeholder="Amir Shaikh" value="Amir Shaikh">
+                  <input type="text" id="live-host-name-input" class="cc-input" placeholder="Instructor Name" value="Amir Shaikh" aria-label="Instructor Name">
                 </div>
               </div>
 
-              <!-- Google Meet Link + 1-Click Auto-Create Helper -->
+              <!-- Google Meet Link + 1-Click Helpers -->
               <div class="cc-field">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px;">
-                  <label class="cc-label" for="live-meet-url-input" style="margin-bottom: 0;">Google Meet Link <span class="cc-req">*</span></label>
-                  <button type="button" id="btn-auto-calendar-meet" title="Open Google Calendar with all students pre-invited">
-                    ✨ 1-Click Auto-Create Meet with Guests
-                  </button>
+                <div class="live-field-top-row">
+                  <label class="cc-label" for="live-meet-url-input">Google Meet Link <span class="cc-req">*</span></label>
+                  <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    <button type="button" id="btn-instant-meet" class="live-helper-btn" title="Open meet.google.com/new and copy student emails">
+                      ⚡ New Meet Link
+                    </button>
+                    <button type="button" id="btn-auto-calendar-meet" title="Open Google Calendar pre-filled with all enrolled students">
+                      ✨ Calendar + Guests
+                    </button>
+                  </div>
                 </div>
-                <input type="url" id="live-meet-url-input" class="cc-input" placeholder="https://meet.google.com/xxx-yyyy-zzz" required>
-
-                <!-- Zero-Admit Security Callout Card -->
-                <div class="live-info-callout">
-                  🛡️ <strong>Zero-Admit Security:</strong> Click the button above. Google Calendar opens with <strong>all enrolled students already added as guests</strong>. Only they can join directly. Any unauthorized link copy-pasters are <strong>rejected automatically by Google</strong> without prompting the teacher!
-                </div>
+                <input type="url" id="live-meet-url-input" class="cc-input" placeholder="Paste Google Meet link (https://meet.google.com/xxx-yyyy-zzz)" required>
+                <div id="live-meet-helper-note" class="live-inline-hint" style="display: none;"></div>
               </div>
 
-              <!-- Description / Notes -->
-              <div class="cc-field">
-                <label class="cc-label" for="live-desc-input">Description / Instructions <span class="cc-opt">(Optional)</span></label>
-                <textarea id="live-desc-input" class="cc-input cc-textarea" rows="2" placeholder="Topics to cover, prerequisites, setup instructions..."></textarea>
+              <!-- Optional Notes + Go Live Toggle -->
+              <div class="live-bottom-extras">
+                <input type="text" id="live-desc-input" class="cc-input" placeholder="Optional note or prerequisite for students...">
+                <label class="live-golive-toggle" title="Publish class as LIVE NOW immediately">
+                  <input type="checkbox" id="live-start-immediately">
+                  <span>Go Live Now</span>
+                </label>
               </div>
 
               <!-- Footer -->
@@ -490,7 +491,7 @@
                 <div class="cc-footer-actions">
                   <button type="button" class="btn btn-secondary" id="btn-cancel-schedule-live">Cancel</button>
                   <button type="submit" class="btn btn-primary cc-submit-btn" id="btn-submit-schedule-live">
-                    Save &amp; Publish Schedule
+                    Publish Live Class
                   </button>
                 </div>
               </div>

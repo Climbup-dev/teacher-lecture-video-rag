@@ -1658,6 +1658,7 @@ class ScheduleLiveSessionRequest(BaseModel):
     scheduled_at: str
     meet_url: str
     host_name: Optional[str] = "Faculty"
+    status: Optional[str] = "scheduled"
 
 class JoinLiveSessionRequest(BaseModel):
     session_id: str
@@ -1788,11 +1789,14 @@ def schedule_live_session(req: ScheduleLiveSessionRequest):
             description=req.description or "",
             scheduled_at=req.scheduled_at,
             meet_url=clean_meet_url,
-            host_name=req.host_name or "Faculty"
+            host_name=req.host_name or "Faculty",
+            status=req.status or "scheduled"
         )
+        enrolled_emails = db.get_course_enrolled_emails(req.course_id)
         return {
             "status": "success",
             "session": session,
+            "enrolled_count": len(enrolled_emails),
             "message": "Live lecture scheduled successfully"
         }
     except Exception as e:

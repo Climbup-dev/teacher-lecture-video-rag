@@ -2697,13 +2697,15 @@ class DBAdapter:
         description: str,
         scheduled_at: str,
         meet_url: str = "",
-        host_name: str = "Faculty"
+        host_name: str = "Faculty",
+        status: str = "scheduled"
     ) -> Dict[str, Any]:
         """Schedules a new live class session with Google Meet invite integration."""
         session_id = str(uuid.uuid4())
         safe_course = "".join(c for c in course_id if c.isalnum() or c == "_")
         agora_channel = f"climbup_{safe_course}_{session_id[:8]}"
-        
+        clean_status = status if status in ("scheduled", "live") else "scheduled"
+
         session_data = {
             "id": session_id,
             "course_id": course_id,
@@ -2711,7 +2713,7 @@ class DBAdapter:
             "description": description or "",
             "scheduled_at": scheduled_at,
             "meet_url": meet_url.strip(),
-            "status": "scheduled",
+            "status": clean_status,
             "agora_channel": agora_channel,
             "host_name": host_name,
             "recording_url": None,

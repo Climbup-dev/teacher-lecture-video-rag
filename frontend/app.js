@@ -2598,6 +2598,18 @@ function setupLiveClassesManager() {
 
   let currentEnrolledEmailsString = "";
 
+  function toLocalDatetimeValue(dateObj) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())}T${pad(dateObj.getHours())}:${pad(dateObj.getMinutes())}`;
+  }
+
+  function showInlineModalStatus(msg, isError = false) {
+    if (!scheduleLiveFeedback) return;
+    scheduleLiveFeedback.style.display = "inline-block";
+    scheduleLiveFeedback.style.color = isError ? "#fda4af" : "#6ee7b7";
+    scheduleLiveFeedback.textContent = msg;
+  }
+
   if (tabBtnLiveClasses) {
     tabBtnLiveClasses.addEventListener("click", () => {
       const viewPanels = document.querySelectorAll(".view-panel");
@@ -2619,15 +2631,49 @@ function setupLiveClassesManager() {
         scheduleLiveModal.style.display = "flex";
         document.body.style.overflow = "hidden";
       }
+      const helperNote = document.getElementById("live-meet-helper-note");
+      if (helperNote) helperNote.style.display = "none";
+      const startNowCheckbox = document.getElementById("live-start-immediately");
+      if (startNowCheckbox) startNowCheckbox.checked = false;
+      document.querySelectorAll("#live-time-presets .live-preset-btn").forEach(b => b.classList.remove("active"));
+
       const dtInput = document.getElementById("live-datetime-input");
       if (dtInput) {
-        const now = new Date();
-        now.setHours(now.getHours() + 1);
-        now.setMinutes(0);
-        dtInput.value = now.toISOString().slice(0, 16);
+        const nextHour = new Date();
+        nextHour.setHours(nextHour.getHours() + 1, 0, 0, 0);
+        dtInput.value = toLocalDatetimeValue(nextHour);
       }
     });
   }
+
+  // Quick Time Presets
+  document.querySelectorAll("#live-time-presets .live-preset-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#live-time-presets .live-preset-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      const preset = btn.dataset.preset;
+      const dtInput = document.getElementById("live-datetime-input");
+      const startNowCheckbox = document.getElementById("live-start-immediately");
+      const target = new Date();
+      if (preset === "now") {
+        if (startNowCheckbox) startNowCheckbox.checked = true;
+      } else {
+        if (startNowCheckbox) startNowCheckbox.checked = false;
+        if (preset === "15m") {
+          target.setMinutes(target.getMinutes() + 15);
+        } else if (preset === "1h") {
+          target.setHours(target.getHours() + 1);
+        } else if (preset === "evening") {
+          target.setHours(19, 0, 0, 0);
+          if (target < new Date()) target.setDate(target.getDate() + 1);
+        } else if (preset === "tomorrow") {
+          target.setDate(target.getDate() + 1);
+          target.setHours(10, 0, 0, 0);
+        }
+      }
+      if (dtInput) dtInput.value = toLocalDatetimeValue(target);
+    });
+  });
 
   function hideModal() {
     if (scheduleLiveModal) scheduleLiveModal.style.display = "none";
@@ -2646,10 +2692,11 @@ function setupLiveClassesManager() {
       if (res.ok) {
         const courses = await res.json();
         if (Array.isArray(courses)) {
+          coursesCache = courses;
           courses.forEach(c => {
             const opt = document.createElement("option");
             opt.value = c.id;
-            opt.textContent = `${c.title} (${c.id})`;
+            opt.textContent = c.title || "Untitled Course";
             liveCourseSelect.appendChild(opt);
           });
         }
@@ -2664,6 +2711,7 @@ function setupLiveClassesManager() {
       const cid = liveCourseSelect.value;
       if (!cid) {
         if (enrolledPreviewBox) enrolledPreviewBox.style.display = "none";
+        currentEnrolledEmailsString = "";
         return;
       }
       try {
@@ -2672,7 +2720,7 @@ function setupLiveClassesManager() {
           const data = await res.json();
           currentEnrolledEmailsString = data.invite_string || "";
           if (liveEnrolledCount) liveEnrolledCount.textContent = data.count || 0;
-          if (enrolledPreviewBox) enrolledPreviewBox.style.display = "block";
+          if (enrolledPreviewBox) enrolledPreviewBox.style.display = "inline-flex";
         }
       } catch (e) {
         console.warn("Could not fetch course enrolled emails:", e);
@@ -2683,18 +2731,32 @@ function setupLiveClassesManager() {
   if (btnCopyEnrolledEmails) {
     btnCopyEnrolledEmails.addEventListener("click", () => {
       if (!currentEnrolledEmailsString) {
-        alert("No enrolled students found for this course yet.");
+        showInlineModalStatus("No enrolled students in this course yet.", true);
         return;
       }
       navigator.clipboard.writeText(currentEnrolledEmailsString).then(() => {
-        const prevText = btnCopyEnrolledEmails.innerHTML;
-        btnCopyEnrolledEmails.innerHTML = "✅ Copied to Clipboard!";
-        btnCopyEnrolledEmails.style.background = "#10b981";
-        setTimeout(() => {
-          btnCopyEnrolledEmails.innerHTML = prevText;
-          btnCopyEnrolledEmails.style.background = "#2563eb";
-        }, 3000);
+        const prevText = btnCopyEnrolledEmails.textContent;
+        btnCopyEnrolledEmails.textContent = "✓ Copied";
+        setTimeout(() => { btnCopyEnrolledEmails.textContent = prevText; }, 2000);
       });
+    });
+  }
+
+  const btnInstantMeet = document.getElementById("btn-instant-meet");
+  if (btnInstantMeet) {
+    btnInstantMeet.addEventListener("click", () => {
+      if (currentEnrolledEmailsString) {
+        navigator.clipboard.writeText(currentEnrolledEmailsString).catch(() => {});
+      }
+      window.open("https://meet.google.com/new", "_blank", "noopener");
+      const helperNote = document.getElementById("live-meet-helper-note");
+      if (helperNote) {
+        helperNote.style.display = "block";
+        helperNote.textContent = currentEnrolledEmailsString
+          ? "Instant Meet opened (student emails copied to clipboard). Copy the Meet URL from that tab and paste it above."
+          : "Instant Meet opened in a new tab. Copy the Meet URL from that tab and paste it above.";
+      }
+      document.getElementById("live-meet-url-input")?.focus();
     });
   }
 
@@ -2703,17 +2765,17 @@ function setupLiveClassesManager() {
     btnAutoCalendarMeet.addEventListener("click", async () => {
       const courseId = liveCourseSelect?.value;
       if (!courseId) {
-        alert("Please select a course first so we can auto-attach its enrolled students.");
+        showInlineModalStatus("Select a course first to include enrolled students.", true);
         liveCourseSelect?.focus();
         return;
       }
-      const title = document.getElementById("live-title-input")?.value?.trim() || "ClimbUP Live Lecture Masterclass";
+      const title = document.getElementById("live-title-input")?.value?.trim() || "ClimbUP Live Lecture";
       const scheduledAt = document.getElementById("live-datetime-input")?.value;
       const description = document.getElementById("live-desc-input")?.value?.trim() || "";
 
       const origText = btnAutoCalendarMeet.innerHTML;
       btnAutoCalendarMeet.disabled = true;
-      btnAutoCalendarMeet.innerHTML = "⏳ Generating...";
+      btnAutoCalendarMeet.innerHTML = "⏳ Opening...";
 
       try {
         const res = await fetch("/api/live/generate-calendar-link", {
@@ -2731,13 +2793,18 @@ function setupLiveClassesManager() {
           if (data.invite_string) {
             navigator.clipboard.writeText(data.invite_string).catch(() => {});
           }
-          window.open(data.calendar_url, "_blank");
-          alert(`🎉 Google Calendar opened with ${data.enrolled_count || 0} enrolled students pre-filled as invited guests!\n\n1. In Google Calendar, click "Save" (and "Send" invites).\n2. Copy the generated Google Meet link.\n3. Paste the link into the "Google Meet Link" box here and click "Save & Publish".\n\n🛡️ Zero-Admit Active: Enrolled students enter directly. Uninvited strangers are rejected automatically by Google Meet without prompting the teacher!`);
+          window.open(data.calendar_url, "_blank", "noopener");
+          const helperNote = document.getElementById("live-meet-helper-note");
+          if (helperNote) {
+            helperNote.style.display = "block";
+            helperNote.textContent = `Google Calendar opened with ${data.enrolled_count || 0} student guest(s). Save event there, copy the Meet URL, and paste it above.`;
+          }
+          document.getElementById("live-meet-url-input")?.focus();
         } else {
-          alert("Failed to generate calendar link: " + (data.detail || "Server error"));
+          showInlineModalStatus(data.detail || "Could not open Calendar.", true);
         }
       } catch (err) {
-        alert("Error: " + err.message);
+        showInlineModalStatus("Error: " + err.message, true);
       } finally {
         btnAutoCalendarMeet.disabled = false;
         btnAutoCalendarMeet.innerHTML = origText;
@@ -2754,16 +2821,17 @@ function setupLiveClassesManager() {
       const meetUrl = document.getElementById("live-meet-url-input")?.value?.trim();
       const hostName = document.getElementById("live-host-name-input")?.value?.trim() || "Faculty";
       const description = document.getElementById("live-desc-input")?.value?.trim() || "";
+      const startNow = Boolean(document.getElementById("live-start-immediately")?.checked);
 
       if (!courseId || !title || !scheduledAt || !meetUrl) {
-        alert("Please fill in all required fields.");
+        showInlineModalStatus("Please fill in course, topic, time, and Google Meet link.", true);
         return;
       }
 
       const submitBtn = document.getElementById("btn-submit-schedule-live");
       if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.textContent = "Scheduling...";
+        submitBtn.textContent = "Publishing...";
       }
 
       try {
@@ -2776,29 +2844,27 @@ function setupLiveClassesManager() {
             description: description,
             scheduled_at: new Date(scheduledAt).toISOString(),
             meet_url: meetUrl,
-            host_name: hostName
+            host_name: hostName,
+            status: startNow ? "live" : "scheduled"
           })
         });
         const data = await res.json();
         if (res.ok) {
-          hideModal();
-          scheduleLiveForm.reset();
-          loadLiveSessions();
-          alert(`🎉 Live Class Scheduled!\n\n${data.enrolled_count || 0} enrolled students can now see this in their classroom.\n\nDon't forget to paste student emails into Google Calendar / Meet event!`);
+          showInlineModalStatus(`✓ Published (${data.enrolled_count || 0} enrolled students notified in classroom)`);
+          setTimeout(() => {
+            hideModal();
+            scheduleLiveForm.reset();
+            loadLiveSessions();
+          }, 700);
         } else {
-          if (scheduleLiveFeedback) {
-            scheduleLiveFeedback.style.display = "block";
-            scheduleLiveFeedback.style.background = "rgba(239, 68, 68, 0.2)";
-            scheduleLiveFeedback.style.color = "#f87171";
-            scheduleLiveFeedback.textContent = data.detail || "Failed to schedule live class.";
-          }
+          showInlineModalStatus(data.detail || "Failed to schedule live class.", true);
         }
       } catch (err) {
-        alert("Error scheduling class: " + err.message);
+        showInlineModalStatus("Error scheduling class: " + err.message, true);
       } finally {
         if (submitBtn) {
           submitBtn.disabled = false;
-          submitBtn.textContent = "Save & Publish Schedule";
+          submitBtn.textContent = "Publish Live Class";
         }
       }
     });
@@ -2868,6 +2934,8 @@ function setupLiveClassesManager() {
         }
 
         const dateStr = s.scheduled_at ? new Date(s.scheduled_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "-";
+        const matchedCourse = (coursesCache || []).find(c => c.id === s.course_id);
+        const courseLabel = matchedCourse ? matchedCourse.title : s.course_id;
 
         rowsHtml += `
           <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.05);">
@@ -2877,8 +2945,8 @@ function setupLiveClassesManager() {
               ${s.description ? `<div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">${escapeHtml(s.description)}</div>` : ""}
             </td>
             <td style="padding: 14px 16px;">
-              <span style="font-size: 12px; font-family: monospace; color: #93c5fd; background: rgba(59, 130, 246, 0.1); padding: 2px 8px; border-radius: 4px;">
-                ${escapeHtml(s.course_id)}
+              <span style="font-size: 12.5px; font-weight: 600; color: #c7d2fe; background: rgba(99, 102, 241, 0.14); padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(99, 102, 241, 0.28);">
+                ${escapeHtml(courseLabel)}
               </span>
             </td>
             <td style="padding: 14px 16px; font-size: 13px; color: #cbd5e1;">${dateStr}</td>
