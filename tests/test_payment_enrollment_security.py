@@ -112,6 +112,43 @@ class PaymentAndEnrollmentSecurityTests(unittest.TestCase):
                 db.supabase_key = orig_key
                 DBAdapter._init_local_store(db)
 
+    def test_05_paid_course_blocks_video_stream_even_with_free_preview_flag(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            orig_storage = db.storage_file
+            orig_url = db.supabase_url
+            orig_key = db.supabase_key
+            try:
+                db.storage_file = Path(tmpdir) / "test_store2.json"
+                db.supabase_url = ""
+                db.supabase_key = ""
+                db._init_local_store()
+
+                paid_course = db.create_course(title="Paid Lock Test", price=500.0)
+                cid = paid_course["id"]
+                store = db._read_local_store()
+                store["lessons"]["les_paid_1"] = {
+                    "id": "les_paid_1",
+                    "course_id": cid,
+                    "title": "Locked Lecture",
+                    "video_url": "/api/stream/drive/1AbCdEfGhIjKlMnOpQrStUvWxYz123456",
+                    "is_free_preview": True,
+                }
+                db._write_local_store(store)
+
+                tok_res = self.client.post("/api/lessons/les_paid_1/stream-token")
+                self.assertEqual(tok_res.status_code, 401)
+
+                drv_res = self.client.get(
+                    "/api/stream/drive/1AbCdEfGhIjKlMnOpQrStUvWxYz123456",
+                    headers={"User-Agent": "Mozilla/5.0 Chrome/120.0.0.0 Safari/537.36"},
+                )
+                self.assertEqual(drv_res.status_code, 401)
+            finally:
+                db.storage_file = orig_storage
+                db.supabase_url = orig_url
+                db.supabase_key = orig_key
+                DBAdapter._init_local_store(db)
+
 
 if __name__ == "__main__":
     unittest.main()

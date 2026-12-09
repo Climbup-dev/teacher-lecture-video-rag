@@ -655,6 +655,18 @@ def get_lesson(lesson_id: str):
     }
 
 
+def _is_lesson_free_preview(lesson: Optional[Dict[str, Any]]) -> bool:
+    """Paid courses (price > 0) never permit unauthenticated/unpaid free preview unless course is free."""
+    if not lesson or not bool(lesson.get("is_free_preview", False)):
+        return False
+    course_id = lesson.get("course_id")
+    if course_id:
+        course = db.get_course(course_id)
+        if course and float(course.get("price") or 0.0) > 0.0:
+            return False
+    return True
+
+
 def _is_supabase_user_suspended(user_data: Dict[str, Any]) -> bool:
     banned_until = user_data.get("banned_until")
     if not banned_until:
@@ -806,7 +818,7 @@ def create_lesson_stream_token(
         raise HTTPException(status_code=429, detail=f"Rate limit exceeded. Please wait {retry_after} seconds before requesting a new stream token.")
 
     course_id = lesson.get("course_id")
-    is_free_preview = bool(lesson.get("is_free_preview", False))
+    is_free_preview = _is_lesson_free_preview(lesson)
 
     user_id = "anonymous_preview"
     if not is_free_preview:
@@ -876,7 +888,7 @@ def stream_lesson_video(
         raise HTTPException(status_code=404, detail="Lesson not found.")
 
     course_id = lesson.get("course_id")
-    is_free_preview = bool(lesson.get("is_free_preview", False))
+    is_free_preview = _is_lesson_free_preview(lesson)
 
     # --- 2. AUTHENTICATION & TOKEN VERIFICATION ---
     verified_user_id = None
@@ -1203,7 +1215,7 @@ def get_lesson_hls_key(
     is_authorized = is_authorized_player(request)
     if not is_authorized and (token or authorization):
         lesson = db.get_lesson(lesson_id)
-        is_free_preview = bool(lesson.get("is_free_preview", False)) if lesson else False
+        is_free_preview = _is_lesson_free_preview(lesson)
         if is_free_preview:
             is_authorized = True
         else:
@@ -1311,7 +1323,7 @@ def get_lesson_hls_segment(
             )
         else:
             lesson = db.get_lesson(lesson_id)
-            is_free_preview = bool(lesson.get("is_free_preview", False)) if lesson else False
+            is_free_preview = _is_lesson_free_preview(lesson)
             if not is_free_preview:
                 verify_supabase_user_and_enrollment(authorization, token, lesson.get("course_id") if lesson else None)
 
@@ -1511,15 +1523,14 @@ async def stream_drive_file(
             raise HTTPException(status_code=403, detail=f"Stream token invalid or expired: {err_reason}")
     elif token or authorization:
         matched_lesson = next((l for l in db.list_lessons() if clean_id in l.get("video_url", "")), None)
-        if matched_lesson and matched_lesson.get("course_id"):
-            try:
-                verify_supabase_user_and_enrollment(authorization, token, matched_lesson.get("course_id"))
-            except Exception:
-                pass
+        if not matched_lesson:
+            raise HTTPException(status_code=403, detail="Unauthorized direct Drive stream access.")
+        if not _is_lesson_free_preview(matched_lesson):
+            verify_supabase_user_and_enrollment(authorization, token, matched_lesson.get("course_id"))
         has_auth = True
     else:
         matched_lesson = next((l for l in db.list_lessons() if clean_id in l.get("video_url", "")), None)
-        if matched_lesson and matched_lesson.get("is_free_preview", True):
+        if matched_lesson and _is_lesson_free_preview(matched_lesson):
             has_auth = True
 
     if not has_auth:

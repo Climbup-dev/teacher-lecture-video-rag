@@ -345,10 +345,10 @@ class DBAdapter:
                     "raw_transcript": (raw_transcript or "")[:25000],
                     "structured_notes": structured_notes or {},
                     "chapters": chapters or [],
-                    # Supabase course_lessons constraint strictly validates allowed values ('ready')
+                    # New uploaded lectures default locked (is_free_preview=False) so paid courses stay protected
                     "processing_status": "ready",
                     "display_order": 1,
-                    "is_free_preview": True
+                    "is_free_preview": False
                 }
                 res = self.session.post(f"{self.supabase_url}/rest/v1/course_lessons", headers=headers, json=payload, timeout=12)
                 if not res.ok:
@@ -2869,6 +2869,19 @@ class DBAdapter:
                     updated = res.json()[0]
                     store = self._read_local_store()
                     store.setdefault("courses", {})[course_id] = updated
+                    if clean_updates.get("price", 0) > 0:
+                        try:
+                            self.session.patch(
+                                f"{self.supabase_url}/rest/v1/course_lessons?course_id=eq.{urllib.parse.quote(course_id)}",
+                                headers=self._get_headers(),
+                                json={"is_free_preview": False},
+                                timeout=8,
+                            )
+                        except Exception:
+                            pass
+                        for l in store.get("lessons", {}).values():
+                            if l.get("course_id") == course_id:
+                                l["is_free_preview"] = False
                     self._write_local_store(store)
                     return updated
             except Exception as e:
@@ -2877,6 +2890,10 @@ class DBAdapter:
         store = self._read_local_store()
         if course_id in store.get("courses", {}):
             store["courses"][course_id].update(clean_updates)
+            if clean_updates.get("price", 0) > 0:
+                for l in store.get("lessons", {}).values():
+                    if l.get("course_id") == course_id:
+                        l["is_free_preview"] = False
             self._write_local_store(store)
             return store["courses"][course_id]
         return None
