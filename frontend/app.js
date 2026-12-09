@@ -1102,7 +1102,7 @@ document.addEventListener("DOMContentLoaded", () => {
           <div style="font-size: 2.4rem; margin-bottom: 12px;">🎬</div>
           <h4 style="font-size: 1.18rem; color: #fff; margin-bottom: 6px;">No Video Lectures Uploaded to this Course Yet</h4>
           <p style="font-size: 0.86rem; color: var(--text-muted); max-width: 520px; margin: 0 auto 18px;">
-            Upload your lecture MP4 or stream URL. We'll transcribe it with Deepgram Nova-2, segment concept boundaries with Gemini, and index 768-dim embeddings in Supabase.
+            Upload an MP4 or pick a video from Google Drive to package AES-128 encrypted HLS segments and stream smoothly to your students.
           </p>
           <button class="btn btn-primary" onclick="(document.getElementById('btn-quick-add-video') || document.getElementById('btn-course-upload-video'))?.click()">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
